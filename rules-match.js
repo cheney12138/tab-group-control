@@ -15,7 +15,7 @@
 
 // 多租户/公共后缀: 这些域名下面的每个子域属于不同主体,整站通配会误伤别人的站点
 // (oymel.github.io 不是我的 github.io)。单标签(localhost、com)和 IP 也在此列。
-const SHARED_RULE_SUFFIXES = new Set([
+const CCTLD_SECOND_LEVEL = new Set([
   // ccTLD 二级域: 子域分给不同注册者
   'co.uk', 'org.uk', 'me.uk', 'ac.uk', 'gov.uk', 'nhs.uk', 'police.uk', 'mod.uk',
   'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
@@ -25,6 +25,9 @@ const SHARED_RULE_SUFFIXES = new Set([
   'co.in', 'net.in', 'org.in', 'com.br', 'com.mx', 'com.ar', 'com.tr', 'com.ru',
   'com.ua', 'com.pl', 'co.za', 'com.vn', 'com.ph', 'com.id', 'co.il', 'com.sa',
   'com.pk', 'com.ng', 'co.nz', 'com.pe', 'com.co',
+]);
+
+const PLATFORM_TENANT_SUFFIXES = new Set([
   // 免费托管 / 平台域: 一段子域 = 一个租户
   'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'herokuapp.com',
   'appspot.com', 'web.app', 'firebaseapp.com', 'vercel.app', 'netlify.app',
@@ -37,6 +40,8 @@ const SHARED_RULE_SUFFIXES = new Set([
   'run.app', 'firebaseio.com', 'supabase.co', 'fly.dev', 'onrender.com',
   'railway.app', 'deno.dev', 'codepen.io',
 ]);
+
+const SHARED_RULE_SUFFIXES = new Set([...CCTLD_SECOND_LEVEL, ...PLATFORM_TENANT_SUFFIXES]);
 
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const IP_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
@@ -160,6 +165,135 @@ function siteRootOf(host) {
   if (labels.length <= 2) return h;
   const two = labels.slice(-2).join('.');
   return wildcardAllowed(two) ? two : h;
+}
+
+// 按网站自动分组的底层站点解析(不考虑自定义拆分列表):
+// 仅 http(s) 裸主机名且非单标签/IP/多租户平台域返回 { name, siteRoot }, 其余返回 null
+function baseSiteInfoOfHost(host) {
+  if (!host || !host.includes('.') || host.startsWith('[') || IP_RE.test(host)) return null;
+  for (let p = host; ;) {
+    if (PLATFORM_TENANT_SUFFIXES.has(p)) return null;
+    const idx = p.indexOf('.');
+    if (idx < 0) break;
+    p = p.slice(idx + 1);
+  }
+  const labels = host.split('.');
+  const lastTwo = labels.slice(-2).join('.');
+  let siteRoot;
+  let shortName;
+  if (CCTLD_SECOND_LEVEL.has(lastTwo)) {
+    if (labels.length < 3) return null;
+    siteRoot = labels.slice(-3).join('.');
+    shortName = labels[labels.length - 3];
+  } else {
+    siteRoot = lastTwo;
+    shortName = labels[labels.length - 2];
+  }
+  if (!shortName) return null;
+  const name = shortName.toLowerCase() === 'others' ? siteRoot : shortName;
+  return { name, siteRoot };
+}
+
+// 拆分根域归一化: 提取裸主机名, 拒绝单标签/IP/ccTLD二级域/多租户平台后缀
+function normalizeSplitDomain(input) {
+  const entry = parseRuleEntry(input);
+  if (!entry || !entry.host) return '';
+  const host = entry.host;
+  if (!host.includes('.') || host.startsWith('[') || IP_RE.test(host)) return '';
+  if (CCTLD_SECOND_LEVEL.has(host)) return '';
+  for (let p = host; ;) {
+    if (PLATFORM_TENANT_SUFFIXES.has(p)) return '';
+    const idx = p.indexOf('.');
+    if (idx < 0) break;
+    p = p.slice(idx + 1);
+  }
+  return host;
+}
+
+// 从现有自定义规则首次自动推断可按子域拆分的根域列表:
+// 若某根域无显式通配规则(*.root), 且在 >=2 个不同规则组中被用于不同子域规则, 自动推断该根域
+function inferSplitDomainsFromRules(rules) {
+  const wildcardRoots = new Set();
+  const rootGroups = new Map();
+  const entries = Object.entries(rules || {});
+
+  for (const [, list] of entries) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const entry = parseRuleEntry(item);
+      if (!entry || entry.zone !== true) continue;
+      wildcardRoots.add(entry.host);
+      const base = baseSiteInfoOfHost(entry.host);
+      if (base?.siteRoot) wildcardRoots.add(base.siteRoot);
+    }
+  }
+
+  for (const [groupName, list] of entries) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const entry = parseRuleEntry(item);
+      if (!entry || entry.zone) continue;
+      const base = baseSiteInfoOfHost(entry.host);
+      if (!base?.siteRoot) continue;
+      const baseRoot = base.siteRoot;
+      if (entry.host !== baseRoot && entry.host.endsWith('.' + baseRoot)) {
+        let set = rootGroups.get(baseRoot);
+        if (!set) {
+          set = new Set();
+          rootGroups.set(baseRoot, set);
+        }
+        set.add(groupName);
+      }
+    }
+  }
+
+  const out = [];
+  for (const [root, groupNames] of rootGroups) {
+    if (!wildcardRoots.has(root) && groupNames.size >= 2) {
+      out.push(root);
+    }
+  }
+  return out.sort();
+}
+
+// 按网站自动分组的站点归属解析:
+// 仅 http(s) 且非单标签/IP/多租户平台域返回 { name, siteRoot, splitBy }, 其余返回 null
+function siteGroupInfoOfUrl(url, splitDomains = null) {
+  const host = ruleHostOfUrl(url);
+  const base = baseSiteInfoOfHost(host);
+  if (!base) return null;
+
+  if (splitDomains) {
+    let matchedSplit = '';
+    for (const raw of splitDomains) {
+      const d = normalizeSplitDomain(raw);
+      if (!d) continue;
+      if (host.endsWith('.' + d) && d.length > matchedSplit.length) {
+        matchedSplit = d;
+      }
+    }
+    if (matchedSplit) {
+      const prefix = host.slice(0, host.length - matchedSplit.length - 1);
+      const shortName = prefix.slice(prefix.lastIndexOf('.') + 1);
+      if (shortName) {
+        const siteRoot = `${shortName}.${matchedSplit}`;
+        const name = shortName.toLowerCase() === 'others' ? siteRoot : shortName;
+        return { name, siteRoot, splitBy: matchedSplit };
+      }
+    }
+  }
+
+  return { name: base.name, siteRoot: base.siteRoot, splitBy: null };
+}
+
+function siteGroupNameOfUrl(url, splitDomains = null) {
+  const info = siteGroupInfoOfUrl(url, splitDomains);
+  return info ? info.name : null;
+}
+
+function siteRootOfUrl(url, splitDomains = null) {
+  const info = siteGroupInfoOfUrl(url, splitDomains);
+  return info ? info.siteRoot : null;
 }
 
 // 芯片/导出展示文本: 显式通配加 "*." 前缀,带路径的原样缀上

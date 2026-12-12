@@ -8,7 +8,7 @@
 //     合法 tgs-backup JSON, 含全部 LOCAL_KEYS / PREF_KEYS 且不含 tgs-collapsed / tgs-view;
 //     **不发 open-standalone、不关窗**; backupState 带 schema:2 落盘; 黄点当场熄灭; toast 正确
 //   ④ 改 tgs-collapsed / tgs-view 不算配置变更(不亮); 改主题 / 存储侧开关才亮两处圆点,
-//     且四套主题下圆点与文字垂直居中; 再次导出立即熄灭
+//     且三套主题下圆点与文字垂直居中; 再次导出立即熄灭
 //   ⑤ 面板内恢复弹层: 贴图标弹窗里点「恢复…」就地弹 .backup-restore-layer(不发 open-standalone、
 //     不关窗), 且「选择文件…」被隐藏; 非法 JSON / 错误 format 在弹层内红字报错、不关弹层、不破坏数据;
 //     Esc 只关弹层、设置面板仍开着; 粘贴合法 JSON(带恶意键)点「恢复」⇒ 白名单生效、schema:2、
@@ -317,8 +317,8 @@ await p.waitForTimeout(500);
   chk(`行内圆点与「配置备份」文字垂直居中(偏差 ${m.dDelta.toFixed(1)}px)`, m.dDelta <= 3);
   chk(`文案变「有未导出变更」(${m.label})`, m.label.includes('有未导出变更'));
 }
-// 四套主题下圆点都要自然居中(主题会换字体/字号)
-for (const th of ['linear', 'ink', 'sky', 'deepseek']) {
+// 三套主题下圆点都要自然居中(主题会换字体/字号)
+for (const th of ['linear', 'ink', 'sky']) {
   await p.evaluate((theme) => {
     const sel = document.getElementById('optTheme');
     sel.value = theme;

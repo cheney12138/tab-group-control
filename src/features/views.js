@@ -7,12 +7,53 @@ import { render } from './render.js';
 import { setActive, focusCurrentTab } from './nav.js';
 
 export const VIEWS = ['grouped', 'recent', 'current'];
-// state.view 启动校正: 读 localStorage 恢复用户视图偏好
-state.view = VIEWS.includes(localStorage.getItem('tgs-view')) ? localStorage.getItem('tgs-view') : 'grouped';
+const ENABLED_VIEWS_KEY = 'tgs-enabled-views';
+
+function loadEnabledViews() {
+  try {
+    const raw = localStorage.getItem(ENABLED_VIEWS_KEY);
+    if (!raw) return [...VIEWS];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...VIEWS];
+    const filtered = VIEWS.filter(v => parsed.includes(v));
+    return filtered.length ? filtered : [...VIEWS];
+  } catch {
+    return [...VIEWS];
+  }
+}
+
+let enabledViews = loadEnabledViews();
+
+export function getEnabledViews() {
+  return [...enabledViews];
+}
 
 const viewTabs = [...document.querySelectorAll('.view-tab')];
+
+export function setViewVisible(view, visible) {
+  if (!VIEWS.includes(view)) return false;
+  const nextSet = new Set(enabledViews);
+  if (visible) nextSet.add(view);
+  else nextSet.delete(view);
+  const next = VIEWS.filter(v => nextSet.has(v));
+  // 至少保留一个视图
+  if (next.length === 0) return false;
+  enabledViews = next;
+  try {
+    localStorage.setItem(ENABLED_VIEWS_KEY, JSON.stringify(next));
+  } catch (e) {}
+  viewTabs.forEach(b => { b.hidden = !enabledViews.includes(b.dataset.view); });
+  if (!enabledViews.includes(state.view)) {
+    setView(enabledViews[0]);
+  } else {
+    requestAnimationFrame(() => positionTabSlider(document.querySelector('.view-tabs')));
+  }
+  return true;
+}
+
 // 滑块定位: 让共享指示条平滑滑到当前激活 tab 的位置(两种 Tab 栏共用)。
 export function setView(v) {
+  if (!enabledViews.includes(v)) return;
   if (v === state.view) return;
   state.view = v;
   localStorage.setItem('tgs-view', v);
@@ -33,6 +74,9 @@ viewTabs.forEach(b => b.addEventListener('click', () => {
   setView(b.dataset.view);
   input.focus();
 }));
-// 初始化时应用已保存的视图
+// 模块初始化(首帧同步,零闪烁): 显隐 → 视图校验 → 激活态与滑块对齐
+viewTabs.forEach(b => { b.hidden = !enabledViews.includes(b.dataset.view); });
+const savedView = localStorage.getItem('tgs-view');
+state.view = enabledViews.includes(savedView) ? savedView : enabledViews[0];
 viewTabs.forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
 positionTabSlider(document.querySelector('.view-tabs'));

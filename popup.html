@@ -23,6 +23,8 @@
       --space-5: 20px;
       --r-xs: 6px;    --r-sm: 8px;   --r-md: 10px;  --r-lg: 12px;  --r-full: 99px;
       --fs-xs: 10.5px; --fs-sm: 11px; --fs-md: 12.5px; --fs-lg: 13px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
       --gutter: 16px;
     }
 
@@ -189,13 +191,28 @@
         /* 深炭蓝灰四级表面阶梯: #0f1115 → #161920 → #1b1f27 → #222631 */
         --bg: #0f1115; --surface: #161920; --surface-2: #1c2029;
         --fill: rgba(255, 255, 255, 0.05); --fill-2: rgba(255, 255, 255, 0.085);
-        --text: #edf0f5; --text-2: #949ead; --text-3: #687283; --placeholder: rgba(237, 240, 245, 0.42);
+        --text: #edf0f5; --text-2: #949ead; --text-3: #687283; --placeholder: rgba(237, 240, 245, 0.52);
         --border-subtle: rgba(255, 255, 255, 0.05);
         --hairline: rgba(255, 255, 255, 0.085);
         --border-strong: rgba(255, 255, 255, 0.145);
         --header-line: rgba(255, 255, 255, 0.045);
         --rim-light: inset 0 1px 0 rgba(255, 255, 255, 0.06);
         --hover: rgba(255, 255, 255, 0.055);
+        --tint: color-mix(in srgb, var(--accent) 17%, transparent);
+        --tint-2: color-mix(in srgb, var(--accent) 26%, transparent);
+        --ring: color-mix(in srgb, var(--accent) 44%, transparent);
+        /* 深色选中态: 浅色 9%→0% 在 #0f1115 上几乎隐形, 改为抬升表面 + 通栏蓝灰渐染 + 1px 内描边与顶高光 */
+        --active-bg: linear-gradient(to right,
+          color-mix(in srgb, var(--accent) 26%, #1c212c),
+          color-mix(in srgb, var(--accent) 15%, #191e28) 55%,
+          color-mix(in srgb, var(--accent) 9%, #161a23) 100%);
+        --active-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, rgba(255, 255, 255, 0.08)),
+          inset 0 1px 0 rgba(255, 255, 255, 0.08),
+          0 4px 14px rgba(0, 0, 0, 0.45);
+        --multi-active-bg: linear-gradient(to right,
+          color-mix(in srgb, var(--accent) 34%, #1c212c),
+          color-mix(in srgb, var(--accent) 22%, #191e28) 55%,
+          color-mix(in srgb, var(--accent) 14%, #161a23) 100%);
         --danger: #f87171; --danger-solid: #ef4444; --danger-bg: rgba(248, 113, 113, 0.14);
         --amber: #f59e0b; --seg-active: #222631; --seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
         --header-bg: #0f1115; --header-hover: rgba(255, 255, 255, 0.05);
@@ -239,6 +256,9 @@
     /* 分组标题与列表正文拉开字阶层次; 时间戳等宽对齐 */
     html[data-theme="linear"] .group-header .group-title { font-size: 13px; letter-spacing: -0.015em; }
     html[data-theme="linear"] .tab-item .title { font-weight: 450; letter-spacing: -0.005em; }
+    @media (prefers-color-scheme: dark) {
+      html[data-theme="linear"] .tab-item .title { letter-spacing: 0.004em; }
+    }
     html[data-theme="linear"] .last-used { font-size: 11px; font-variant-numeric: tabular-nums; }
     /* 计数徽章: 精密微件, 弱化字重不抢组名 */
     html[data-theme="linear"] .group-count {
@@ -258,6 +278,8 @@
     html[data-theme="linear"] .sbox,
     html[data-theme="linear"] .rule-group,
     html[data-theme="linear"] .archive-card { box-shadow: var(--card-shadow); }
+    html[data-theme="linear"] .update-modal-card { border-color: var(--border-strong); box-shadow: var(--shadow-pop), var(--rim-light); }
+    html[data-theme="linear"] .update-cmd-box { background: var(--surface-2); border-color: var(--hairline); }
     html[data-theme="linear"] .ctx-menu,
     html[data-theme="linear"] .ge-card,
     html[data-theme="linear"] .group-pop { border-color: var(--border-strong); }
@@ -294,14 +316,18 @@
       animation: panel-enter 0.14s ease-out;
       display: flex;
       flex-direction: column;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-family: var(--font-sans);
       font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
       color: var(--text);
       background: var(--bg);
     }
     input {
       padding: 7px 14px; /* 更紧凑的搜索栏 */
-      font-size: 13.5px;
+      font-family: inherit;
+      font-size: 13px;
       border: none;
       outline: none;
       background: transparent;
@@ -324,15 +350,17 @@
       border: none;
       background: none;
       cursor: pointer;
-      font-size: 13.5px;
+      font-size: 13px;
+      font-weight: 500;
       padding: 0 2px 6px;
       color: var(--text-2);
       font-family: inherit;
       border-radius: 0;
       transition: color 0.15s;
-      letter-spacing: 0.01em;
+      letter-spacing: 0;
       position: relative;
     }
+    .view-tab[hidden] { display: none !important; }
     .view-tab:hover { color: var(--text); }
     .view-tab.active {
       color: var(--text);
@@ -556,14 +584,15 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 18px 20px 6px; /* 与 ink 对齐: 上 18、左右 20 */
+      padding: 12px 20px 4px; /* 紧凑顶距,把高度留给内容区 */
       border-bottom: none;
     }
     .settings-title {
       white-space: nowrap;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      text-wrap: balance;
       color: var(--text);
     }
     .settings-close-btn {
@@ -583,7 +612,7 @@
       flex: none;
       display: flex;
       gap: 18px;
-      margin: 6px 20px 5px; /* 与 ink 对齐: 左右 20,到标题间距更舒展 */
+      margin: 4px 20px 4px;
       padding: 0;
       border-bottom: 1px solid var(--hairline);
       position: relative;
@@ -592,7 +621,9 @@
       border: none;
       background: none;
       cursor: pointer;
-      font-size: 12px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
       padding: 5px 2px 7px;
       color: var(--text-2);
       border-bottom: 2px solid transparent;
@@ -605,17 +636,18 @@
       border-bottom-color: transparent; /* 下划线由共享滑块承担 */
     }
     .s-tab-pill {
-      font-size: 9.5px;
+      font-size: 10px;
       line-height: 1;
       padding: 1.5px 5px;
       border-radius: 99px;
       background: var(--accent);
       color: #fff;
       margin-left: 4px;
-      font-weight: 700;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
       vertical-align: middle;
     }
-    /* 设置 Tab 里的未导出圆点: 四套主题都跟文字同基线居中 */
+    /* 设置 Tab 里的未导出圆点: 三套主题都跟文字同基线居中 */
     .settings-tab .dirty-dot { vertical-align: middle; }
     /* 归档卡片列表 */
     .archived-list {
@@ -666,6 +698,7 @@
     .archive-card-meta {
       font-size: 11px;
       color: var(--text-3);
+      font-variant-numeric: tabular-nums;
       flex-shrink: 0;
       margin-left: 4px;
     }
@@ -744,21 +777,16 @@
       will-change: transform;
       z-index: 0;
     }
-    .settings-pane { display: none; }
+    .settings-pane { display: none; padding-top: 6px; }
     .settings-pane.active { display: block; }
-    /* 分组栏占满剩余高度,规则列表弹性填充 —— 避免底部大片留白 */
-    #pane-group.active {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      height: 100%;
-    }
+    /* 分组栏与已归档/功能栏统一走 .settings-body 单滚动轴,
+       取消内部嵌套滚槽——向下浏览规则时顶部低频开关自然滚出,规则区独享整屏空间 */
     /* 中部: 唯一滚动区(flex:1 + min-height:0 才能触发 overflow) */
     .settings-body {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 6px 20px;
+      padding: 0 20px 14px;
       scrollbar-gutter: stable;
     }
     /* 底部固定动作条: 新增组 + 保存规则,始终可见;上方加渐变压边 */
@@ -819,14 +847,14 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 0 14px;
-      min-height: 48px;
-      font-size: 13px;
+      padding: 8px 14px;
+      min-height: 44px;
+      font-size: 12.5px;
       color: var(--text);
     }
     .srow + .srow { border-top: 1px solid var(--hairline); }
     label.srow { cursor: pointer; user-select: none; }
-    .slabel { font-weight: 600; color: var(--text); }
+    .slabel { font-weight: 500; color: var(--text); }
     .sbtn { width: 100%; text-align: left; border: none; background: none; cursor: pointer; font-family: inherit; color: var(--text-2); }
     /* 设置行右侧的"值/状态"文字: 与左边加粗的 .slabel 区分(如备份时间) */
     .svalue { color: var(--text-2); font-weight: 500; }
@@ -876,7 +904,7 @@
     .accent-swatch:hover { transform: scale(1.1); }
     .accent-swatch.active { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .10), 0 0 0 1.5px var(--surface), 0 0 0 3px var(--accent); }
     /* 底部小灰字说明 */
-    .s-foot { margin-top: 6px; text-align: center; font-size: 11px; color: var(--text-3); line-height: 1.5; }
+    .s-foot { margin-top: 6px; text-align: center; font-size: 11px; color: var(--text-3); line-height: 1.5; text-wrap: pretty; }
     .s-foot a { color: var(--text-3); text-decoration: none; }
     .s-foot a:hover { color: var(--accent); }
     /* 使用帮助卡片: 浅灰圆角,收纳快捷键表 + 关于信息 */
@@ -898,7 +926,7 @@
     .help-card-head svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .help-card-head img { width: 16px; height: 16px; opacity: 0.8; }
     .help-card .shortcut-table td { font-size: 11px; padding: 2px 0; }
-    .help-card-sub { margin-top: 8px; font-size: 11px; color: var(--text-3); line-height: 1.5; }
+    .help-card-sub { margin-top: 8px; font-size: 11px; color: var(--text-3); line-height: 1.5; text-wrap: pretty; }
     .help-card-sub a { color: var(--text-3); text-decoration: none; }
     .help-card-sub a:hover { color: var(--accent); }
     /* 自动分组规则编辑器标题行: 左标题(含脏点) + 右导入/导出 */
@@ -915,23 +943,63 @@
       color: var(--text-3);
     }
     .rules-io-links { display: flex; gap: 6px; }
-    /* 分组页顶部开关卡: 紧凑(行高 40px、紧下边距),与规则卡片同宽同圆角 */
-    #pane-group .sbox-tight { margin-bottom: 8px; }
-    #pane-group .sbox-tight .srow { min-height: 40px; }
-    /* 规则区标题行: 主标题 + 副标题(左) + 操作按钮(右)。
+    /* 分组页顶部开关卡: 紧凑行高 + 允许内部 hover 气泡溢出不裁切 */
+    #pane-group .sbox-tight { margin-bottom: 10px; overflow: visible; }
+    #pane-group .sbox-tight .srow { min-height: 36px; padding: 6px 12px; }
+    /* 总开关关闭时,下方子策略行轻微降权呈现因果层级(仍可提前预设) */
+    #pane-group .sbox-tight:has(#optAutoGroup:not(:checked)) > :not(:first-child) {
+      opacity: 0.52;
+      transition: opacity .16s;
+    }
+    /* 按子域拆分的根域: 单行横排(左标签 + 右芯片流),把空间还给规则列表 */
+    .srow-sub {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 12px 8px;
+      border-top: 1px dashed var(--hairline);
+      background: color-mix(in srgb, var(--fill) 55%, transparent);
+    }
+    .srow-sub[hidden] { display: none; }
+    .srow-sub + .srow { border-top: 1px solid var(--hairline); }
+    .srow-sub-label {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-2);
+      white-space: nowrap;
+      line-height: 20px;
+    }
+    .srow-sub .hint-tip { left: 12px; top: calc(100% + 4px); }
+    .srow-sub .rule-hosts { flex: 1; min-width: 0; margin-top: 0; gap: 4px; }
+    .srow-sub .host-add-input { width: 92px; }
+    /* 规则工具头吸顶: 顶部开关滚出后,标题/添加域名/搜索框贴顶常驻,不遮挡下方规则卡片 */
+    .rules-sticky-head {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--bg);
+      padding: 6px 2px 8px;
+      margin: 0 -2px 2px;
+    }
+    /* 规则区标题行: 主标题(左) + 操作按钮(右)。
        position:relative 是给标题旁的提示气泡当定位基准用的——整行宽才是面板可用宽度 */
     .rules-head-row {
       position: relative;
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin: 2px 0 14px;
+      margin: 0 0 8px;
     }
     .rules-title-block { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
     .rules-title {
-      font-size: 15.5px;
-      font-weight: 700;
+      font-size: 13px;
+      font-weight: 600;
       letter-spacing: -0.01em;
       color: var(--text);
     }
@@ -973,7 +1041,8 @@
       padding: 8px 10px;
       font-size: 11px;
       font-weight: 400;
-      line-height: 1.5;
+      line-height: 1.55;
+      text-wrap: pretty;
       color: var(--text-2);
       white-space: normal;
       opacity: 0;
@@ -995,7 +1064,7 @@
       gap: 6px;
       height: 30px;
       padding: 0 4px 0 8px;
-      margin-bottom: 8px;
+      margin-bottom: 0;
       background: var(--surface);
       border: 1px solid var(--hairline);
       border-radius: var(--r-md);
@@ -1141,7 +1210,7 @@
       font-size: var(--fs-md);
     }
     .ge-head { font-weight: 600; font-size: var(--fs-lg); letter-spacing: -0.01em; }
-    .ge-sub { margin-top: 2px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; }
+    .ge-sub { margin-top: 2px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; text-wrap: pretty; }
     .ge-input {
       width: 100%;
       box-sizing: border-box;
@@ -1288,21 +1357,15 @@
     .rules-io-icon:hover { background: var(--hover); color: var(--accent); }
     .rules-io-icon svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .rules-list {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      /* 右侧留出滚动条宽度,删除按钮(×)不被滚动条压住 */
-      padding: 0 10px 0 0;
-      scrollbar-gutter: stable;
-      border-radius: 10px;
+      padding: 2px 0 4px;
     }
     /* 每组一张浅色圆角卡片,组间留白(macOS 分组感) */
     .rule-group {
       background: var(--surface);
       border: 1px solid var(--hairline);
       border-radius: var(--r-md);
-      padding: 10px 12px 12px;
-      margin-bottom: 14px;
+      padding: 9px 12px 10px;
+      margin-bottom: 10px;
       box-shadow: var(--card-shadow);
     }
     .rule-group:last-child { margin-bottom: 4px; }
@@ -1313,9 +1376,10 @@
     }
     .rule-group-name input {
       flex: 1;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text-2);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text);
       border: none;
       padding: 1px 2px;
       background: transparent;
@@ -1343,18 +1407,20 @@
       gap: 5px;
       margin-top: 9px;
     }
-    /* 域名芯片: 浅灰线框(无底),更小更透气 */
+    /* 域名芯片: 浅灰线框(无底),代码/域名数据用清晰等宽 11px */
     .host-chip {
       display: inline-flex;
       align-items: center;
       gap: 3px;
-      font-size: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+      font-family: var(--font-mono);
       color: var(--text-2);
       background: transparent;
       border: 1px solid var(--hairline);
       border-radius: 5px;
-      padding: 1px 4px 1px 6px;
+      padding: 1.5px 4px 1.5px 6px;
       max-width: 100%;
     }
     .host-chip span {
@@ -1399,10 +1465,12 @@
       border-radius: 4px;
       animation: invalid-flash 0.6s ease 2;
     }
-    /* 追加域名: 浅灰胶囊,聚焦才转白底+青描边,失焦只剩文字 */
+    /* 追加域名: 输入英文域名走等宽,中文提示词回落正文无衬线避免歪散 */
     .host-add-input {
-      font-size: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+      font-family: var(--font-mono);
       color: var(--text-2);
       border: 1px solid transparent;
       background: var(--fill);
@@ -1411,7 +1479,7 @@
       border-radius: 999px;
       width: 96px;
     }
-    .host-add-input::placeholder { color: var(--text-3); }
+    .host-add-input::placeholder { font-family: var(--font-sans); letter-spacing: 0; color: var(--text-3); }
     .host-add-input:hover { border-color: var(--hairline); }
     .host-add-input:focus {
       background: var(--surface);
@@ -1477,6 +1545,208 @@
       margin-left: 5px;
     }
     .dirty-dot.show { display: inline-block; }
+    /* 版本更新提示圆点: 使用主题强调色（冷蓝），与备份琥珀黄圆点直观区分 */
+    .update-dot { background: var(--accent); }
+    /* 版本更新面板内弹层 */
+    .update-modal-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 200;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background: color-mix(in srgb, var(--text) 32%, transparent);
+    }
+    .update-modal-card {
+      width: min(424px, 100%);
+      max-height: 100%;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-lg);
+      box-shadow: var(--shadow-pop);
+      padding: 14px 16px;
+      color: var(--text);
+      font-size: 12px;
+    }
+    .update-modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .update-modal-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .update-modal-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    .update-ver-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      padding: 1.5px 7px;
+      border-radius: var(--r-full);
+      background: var(--tint);
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .update-modal-head-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .update-os-tabs {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: var(--r-xs);
+      background: var(--fill);
+      border: 1px solid var(--hairline);
+      gap: 2px;
+    }
+    .update-os-tab {
+      border: none;
+      background: transparent;
+      color: var(--text-3);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: calc(var(--r-xs) - 2px);
+      cursor: pointer;
+    }
+    .update-os-tab.active {
+      background: var(--seg-active);
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: var(--seg-shadow);
+    }
+    .update-modal-close {
+      border: none;
+      background: none;
+      color: var(--text-3);
+      font-size: 13px;
+      line-height: 1;
+      padding: 4px 6px;
+      border-radius: var(--r-xs);
+      cursor: pointer;
+    }
+    .update-modal-close:hover { background: var(--hover); color: var(--text); }
+    .update-step-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-2);
+      margin: 4px 0 6px;
+    }
+    .update-step-reload { margin-top: 10px; margin-bottom: 0; }
+    .update-cmd-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px 6px 10px;
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-sm);
+    }
+    .update-cmd-box[hidden] { display: none; }
+    .update-cmd-box-sub { margin-top: 5px; }
+    .update-cmd-code {
+      flex: 1;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text);
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+      user-select: all;
+    }
+    .update-cmd-code::-webkit-scrollbar { display: none; }
+    .update-copy-btn {
+      flex: none;
+      border: none;
+      background: var(--tint);
+      color: var(--accent);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: var(--r-full);
+      cursor: pointer;
+    }
+    .update-copy-btn:hover { background: var(--tint-2); }
+    .update-cmd-sub {
+      margin-top: 5px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-3);
+    }
+    .update-auto-section {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--hairline);
+    }
+    .update-auto-head {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-bottom: 5px;
+    }
+    .update-auto-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .update-auto-title code {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--accent);
+    }
+    .update-auto-sub {
+      font-size: 10.5px;
+      color: var(--text-3);
+    }
+    .update-modal-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--hairline);
+    }
+    .update-btn-ghost {
+      padding: 5px 12px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      color: var(--text-2);
+      font-family: inherit;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .update-btn-ghost:hover { background: var(--hover); color: var(--text); }
+    .update-btn-primary {
+      padding: 5px 14px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #fff;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .update-btn-primary:hover { border-color: var(--accent-hi); box-shadow: var(--card-shadow-hover); }
     .settings-panel .hint a { color: var(--accent); text-decoration: none; }
     /* 清理僵尸标签: 危险操作做成克制的扁平行(无边框/红字图标),
      * 不做警报色大块,保持 Swiss 克制 */
@@ -1561,9 +1831,9 @@
        * 列表直接顶到命令栏下缘;吸顶组头贴在命令栏下沿,不穿到底下 */
       padding: 0 0 4px;
     }
-    /* 吸顶组头: 毛玻璃(半透明底 + backdrop blur),行从下面穿行时
-     * 被糊掉而不是穿帮——比实底更有层次。垂直度量(5px 上下 padding +
-     * 10.5px 字号)不能动: popup.js scrollPastSticky 按 23px 头高校正滚动 */
+    /* 分组头: 扁平 #results 列表无外层 section 容器, 使用 position: sticky 会导致
+     * 滚动/收起时多个分组头全部钉死在 top:0 互相滑压截断(ink 主题也已用 relative)。
+     * 统一改为 position: relative 随列表自然滚动, 彻底消除吸顶重叠。 */
     .group-header {
       display: flex;
       align-items: center;
@@ -1577,9 +1847,7 @@
       user-select: none;
       border-radius: 6px;
       transition: color 0.12s, background 0.12s;
-      position: sticky;
-      top: 0;
-      z-index: 5;
+      position: relative;
       background: var(--header-bg);
     }
     /* 现代风分组间分割线: 两端渐隐淡出效果,首个分组自动隐藏 */
@@ -1602,13 +1870,15 @@
       margin-top: 2px;
     }
     .group-header .group-title {
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 600;
       color: var(--text);
       letter-spacing: -0.01em;
     }
-    /* hover 态: 柔和圆角底色,局限在 var(--gutter) 容器内,与标签行完全齐整 */
-    .group-header:hover { color: var(--text); background: var(--header-hover); }
+    /* hover 态: 柔和圆角底色,局限在 var(--gutter) 容器内,与标签行完全齐整。
+       必须叠在不透明 --header-bg 之上 —— --header-hover 本身是半透明 rgba,
+       直接替换 background 会让吸顶在 top:0 的分组头变透明, 透出底下叠着的旧分组头 */
+    .group-header:hover { color: var(--text); background: linear-gradient(var(--header-hover), var(--header-hover)), var(--header-bg); }
     .caret {
       display: inline-flex;
       align-items: center;
@@ -1990,7 +2260,7 @@
     /* 底部弹起的推送条(撤销/清理提示)与多选条叠在同一位置: 多选期间往上让一格 */
     body.multi-mode:not(.settings-open) .push-stack { bottom: 58px; }
     .group-header.drop-target {
-      background: color-mix(in srgb, var(--group-c, var(--accent)) 16%, transparent) !important;
+      background: color-mix(in srgb, var(--group-c, var(--accent)) 16%, var(--header-bg)) !important;
       outline: 1.5px dashed var(--group-c, var(--accent));
       outline-offset: -1px;
     }
@@ -2004,10 +2274,10 @@
      * accent 渐变高亮 + scale(1.02) 上浮 + 弹性过冲 + 柔和投影。
      * linear/ink/sky 及未来新增主题一律继承此处,主题只准调整配色类 token */
     .tab-item.active {
-      background: linear-gradient(to right, color-mix(in srgb, var(--accent) 9%, transparent), color-mix(in srgb, var(--accent) 3%, transparent) 50%, transparent 88%);
+      background: var(--active-bg, linear-gradient(to right, color-mix(in srgb, var(--accent) 9%, transparent), color-mix(in srgb, var(--accent) 3%, transparent) 50%, transparent 88%));
       transform: scale(1.02);
       z-index: 2;
-      box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 10%, transparent);
+      box-shadow: var(--active-shadow, 0 2px 8px color-mix(in srgb, var(--accent) 10%, transparent));
       transition: background 0.12s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.22s ease;
     }
     /* 选中时 favicon 微弹(触感反馈,协同整行弹性过冲) */
@@ -2083,12 +2353,12 @@
      * 再加一层更实的描边。底色必须在这里重新声明: .multi-selected 的平底色与
      * .active 的渐变同权重，写在后面的会把渐变盖掉(实测: 叠加态丢了光标感) */
     .tab-item.multi-selected.active {
-      background: linear-gradient(to right,
+      background: var(--multi-active-bg, linear-gradient(to right,
         color-mix(in srgb, var(--accent) 16%, transparent),
         color-mix(in srgb, var(--accent) 7%, transparent) 50%,
-        color-mix(in srgb, var(--accent) 3%, transparent) 88%);
+        color-mix(in srgb, var(--accent) 3%, transparent) 88%));
       box-shadow: inset 0 0 0 1.5px var(--ring),
-                  0 2px 8px color-mix(in srgb, var(--accent) 10%, transparent);
+                  var(--active-shadow, 0 2px 8px color-mix(in srgb, var(--accent) 10%, transparent));
     }
     .tab-item .icon-wrap { transition: transform 0.15s ease; }
     .tab-item img {
@@ -2156,8 +2426,9 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      font-weight: 500;
-      line-height: 1.35;
+      font-weight: 450;
+      letter-spacing: -0.005em;
+      line-height: 1.38;
     }
     .tab-item .title mark {
       background: transparent;
@@ -2205,10 +2476,12 @@
     .tab-item .url .dup-id { color: var(--text-3); }
     .tab-item .url .dup-id::before { content: '·'; margin: 0 5px; opacity: .5; }
     .tab-item .url {
-      font-size: 11.5px;
+      font-size: 11px;
+      line-height: 1.35;
+      letter-spacing: -0.01em;
       font-weight: 400;
-      color: var(--text-2);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--text-3);
+      font-family: var(--font-mono);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -3402,6 +3675,32 @@
       border-radius: 12px;
       border: 1px solid var(--line);
     }
+    html[data-theme="ink"] .update-modal-card {
+      background: var(--paper-card);
+      border-color: var(--line);
+      border-radius: 12px;
+    }
+    html[data-theme="ink"] .update-modal-title,
+    html[data-theme="ink"] .update-step-label,
+    html[data-theme="ink"] .update-auto-title,
+    html[data-theme="ink"] .update-copy-btn,
+    html[data-theme="ink"] .update-btn-ghost,
+    html[data-theme="ink"] .update-btn-primary {
+      font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", "宋体", serif;
+    }
+    html[data-theme="ink"] .update-cmd-box {
+      background: var(--paper);
+      border-color: var(--line);
+      border-radius: 6px;
+    }
+    html[data-theme="ink"] .update-modal-actions {
+      border-top-color: var(--line);
+    }
+    html[data-theme="ink"] .update-btn-primary {
+      background: var(--seal);
+      border-color: var(--seal);
+      color: var(--seal-ink);
+    }
     html[data-theme="ink"] .k-c,
     html[data-theme="ink"] .k-cmd {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -3564,82 +3863,6 @@
     :root[data-theme="sky"][data-accent="orange"] { --accent: #C47A3C; --accent-hi: #A9632C; }
     :root[data-theme="sky"][data-accent="rose"]   { --accent: #C05A78; --accent-hi: #A34763; }
 
-    /* ============================================================
-     * DeepSeek 主题: 浅蓝渐变 + 大圆角 + 柔和阴影 + 蓝色强调
-     * 参考 DeepSeek 官网风格, 比 Sky 更清新现代
-     * ============================================================ */
-    :root[data-theme="deepseek"] {
-      color-scheme: light;
-
-      /* —— 私有色板 —— */
-      --ds-blue: #4D6BFE;        /* DeepSeek 品牌蓝 */
-      --ds-blue-hi: #3B5BFD;     /* 深蓝( hover ) */
-      --ds-bg-start: #E8F0FE;    /* 渐变起始 */
-      --ds-bg-end: #D6E4FD;      /* 渐变结束 */
-      --ds-surface: #FFFFFF;     /* 卡片表面 */
-      --ds-surface-hi: #F8FAFF;  /* 高亮表面 */
-
-      /* —— 页面背景: 浅蓝渐变 —— */
-      --bg: linear-gradient(135deg, var(--ds-bg-start) 0%, var(--ds-bg-end) 100%);
-      --surface: var(--ds-surface);
-      --fill: rgba(77, 107, 254, 0.06);
-      --fill-2: rgba(77, 107, 254, 0.10);
-
-      /* —— 文字: 深蓝灰 —— */
-      --text: #1A2B4A;
-      --text-2: #4A5B7A;
-      --text-3: #7A8BA8;
-      --placeholder: rgba(26, 43, 74, 0.42);
-      --hairline: rgba(77, 107, 254, 0.12);
-      --header-line: transparent;
-      --hover: rgba(77, 107, 254, 0.055);
-
-      /* —— 强调色 = DeepSeek 蓝 —— */
-      --accent: var(--ds-blue);
-      --accent-hi: var(--ds-blue-hi);
-      --tint: color-mix(in srgb, var(--accent) 12%, transparent);
-      --tint-2: color-mix(in srgb, var(--accent) 20%, transparent);
-      --ring: color-mix(in srgb, var(--accent) 32%, transparent);
-
-      --header-bg: var(--ds-bg-start);
-      --header-hover: rgba(77, 107, 254, 0.055);
-      --plate-bg: var(--ds-surface);
-      --search-bg: var(--ds-surface-hi);
-      --search-bg-focus: #FFFFFF;
-      --pop-bg: var(--ds-surface);
-
-      /* —— 状态色: 低饱和蓝调 —— */
-      --danger: #E06C75;
-      --danger-solid: #E06C75;
-      --danger-bg: rgba(224, 108, 117, 0.10);
-      --amber: #D4A756;
-      --seg-active: var(--ds-surface);
-      --seg-shadow: 0 1px 3px rgba(77, 107, 254, 0.10);
-      --shadow-pop: 0 4px 24px rgba(77, 107, 254, 0.12);
-      --dot-ring: rgba(77, 107, 254, 0.08);
-      --btn-2: #4A5B7A;
-      --media-btn-bg: var(--ds-surface-hi);
-      --media-btn-shadow: 0 1px 3px rgba(77, 107, 254, 0.10);
-      --push-shadow: 0 2px 12px rgba(77, 107, 254, 0.12);
-      --card-shadow: 0 4px 24px rgba(77, 107, 254, 0.08);
-      --card-shadow-hover: 0 8px 32px rgba(77, 107, 254, 0.12);
-
-      --tag-hot-c: #2E7D5B;    --tag-hot-bg: rgba(46, 125, 91, 0.12);
-      --tag-info-c: #4D6BFE;   --tag-info-bg: rgba(77, 107, 254, 0.12);
-      --tag-mid-c: #4A5B7A;    --tag-mid-bg: rgba(77, 107, 254, 0.07);
-      --tag-stale-c: #D4A756;  --tag-stale-bg: rgba(212, 167, 86, 0.13);
-      --tag-zombie-c: #E06C75; --tag-zombie-bg: rgba(224, 108, 117, 0.11);
-
-      /* 大圆角: 比 Sky 更圆 —— DeepSeek 风格 */
-      --r-xs: 10px; --r-sm: 12px; --r-md: 16px; --r-lg: 20px;
-    }
-
-    /* 突出色: 五个变体 = 蓝调光谱 */
-    :root[data-theme="deepseek"][data-accent="blue"]   { --accent: #4D6BFE; --accent-hi: #3B5BFD; }
-    :root[data-theme="deepseek"][data-accent="cyan"]   { --accent: #39A0ED; --accent-hi: #2A8AD8; }
-    :root[data-theme="deepseek"][data-accent="green"]  { --accent: #56B6C2; --accent-hi: #3A9AA8; }
-    :root[data-theme="deepseek"][data-accent="orange"] { --accent: #E8956D; --accent-hi: #D17A52; }
-    :root[data-theme="deepseek"][data-accent="rose"]   { --accent: #C678DD; --accent-hi: #A85CC0; }
 
     /* ---- 资产 1: 天空带 = 一整层会「溶进云里」的天空 ---------------------
      * 骨架级分野: 顶栏读成"天空"。天空**不在** .search-plate 的 background 上,
@@ -3729,37 +3952,6 @@
     html[data-theme="sky"] .accent-swatch[data-accent="orange"] { background: #C47A3C; }
     html[data-theme="sky"] .accent-swatch[data-accent="rose"]   { background: #C05A78; }
 
-    /* ---- DeepSeek 主题: 浅蓝渐变背景(通过 --bg 变量) ---- */
-    html[data-theme="deepseek"] body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      background-image: var(--grain);
-      background-size: 160px 160px;
-      opacity: 0.08;
-      mix-blend-mode: multiply;
-      pointer-events: none;
-      z-index: 999;
-    }
-    html[data-theme="deepseek"] .accent-swatch[data-accent="blue"]   { background: #4D6BFE; }
-    html[data-theme="deepseek"] .accent-swatch[data-accent="cyan"]   { background: #39A0ED; }
-    html[data-theme="deepseek"] .accent-swatch[data-accent="green"]  { background: #56B6C2; }
-    html[data-theme="deepseek"] .accent-swatch[data-accent="orange"] { background: #E8956D; }
-    html[data-theme="deepseek"] .accent-swatch[data-accent="rose"]   { background: #C678DD; }
-
-    /* ---- 资产: 大鲸鱼(DeepSeek 同款意象) — 空状态时浮在文案上方 ----
-     * 用户提供的鲸鱼图(透明底), 已裁剪缩放到 142x104 存于 img/whale.png */
-    html[data-theme="deepseek"] .empty::before {
-      content: "";
-      display: block;
-      width: 88px; height: 64px;
-      margin: 0 auto 14px;
-      background-repeat: no-repeat;
-      background-size: contain;
-      background-position: center;
-      background-image: url("../img/whale.png");
-      opacity: 0.9;
-    }
 
     /* ---- 资产: 归档卡片左侧点 = 「云朵群」(按分组自身色彩渲染) --------
      * 取自用户给的实拍参考(标准积云群): 多圆瓣叠成一团, 顶面受光近乎白、云底沉蓝灰影。
@@ -3790,6 +3982,18 @@
       pointer-events: none;
       z-index: 1;
       opacity: 0.97;
+    }
+    html[data-theme="sky"] .update-modal-card {
+      background: var(--surface);
+      border-color: rgba(31, 52, 110, 0.14);
+      border-radius: var(--r-lg);
+    }
+    html[data-theme="sky"] .update-cmd-box {
+      background: var(--bg);
+      border-color: rgba(31, 52, 110, 0.12);
+    }
+    html[data-theme="sky"] .update-os-tab {
+      border-radius: 999px;
     }
   </style>
 </head>
@@ -3836,29 +4040,38 @@
       <span class="tab-slider"></span>
       <button class="settings-tab active" data-pane="group">分组</button>
       <button class="settings-tab" data-pane="archive">已归档<span id="archivePill" class="s-tab-pill" style="display:none">0</span></button>
-      <button class="settings-tab" data-pane="func">功能<span id="funcBackupDot" class="dirty-dot" title="配置较上次导出有变更"></span></button>
+      <button class="settings-tab" data-pane="func">功能<span id="funcBackupDot" class="dirty-dot" title="配置较上次导出有变更"></span><span id="funcUpdateDot" class="dirty-dot update-dot" title="发现新版本"></span></button>
     </div>
     <div class="settings-body">
       <div class="settings-pane active" id="pane-group">
         <div class="sbox sbox-tight">
           <label class="srow" title="开启后，新建标签页将根据下方的域名规则自动归类。"><span class="slabel">自动分组</span><input type="checkbox" id="optAutoGroup"><span class="toggle-track"></span></label>
-          <label class="srow" title="将不符合任何自定义域名规则的标签页放入 Others。"><span class="slabel">未分组归入 Others</span><input type="checkbox" id="optOthersGroup"><span class="toggle-track"></span></label>
-        </div>
-        <div class="rules-head-row">
-          <div class="rules-title-block">
-            <div class="rules-title">按域名自动归类<span id="rulesDirtyDot" class="dirty-dot" title="规则有未保存的修改"></span><span class="hint-icon" tabindex="0" role="note" aria-label="默认精确匹配单机；要含所有子域请写 *.域名(如 *.bilibili.com)或开启通配开关"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.4" r="0.4" fill="currentColor" stroke="none"/></svg><span class="hint-tip">默认<span class="hint-tip-strong">精确匹配单机</span>；要含所有子域请写 <span class="hint-tip-strong">*.域名</span>（如 *.bilibili.com）或开启通配开关；要按板块细分写 <span class="hint-tip-strong">域名/前缀</span>（如 github.com/myid，仅精确主机可带路径）</span></span></div>
+          <label class="srow" title="未命中下方自定义规则时，同窗口同一网站达到 2 个及以上标签将自动按站点归组（如 *.google.com → google）。"><span class="slabel">按网站自动分组</span><input type="checkbox" id="optSiteGroup"><span class="toggle-track"></span></label>
+          <div id="siteSplitRow" class="srow-sub" hidden>
+            <span class="srow-sub-label">按子域拆分<span class="hint-icon" tabindex="0" role="note" aria-label="加入根域如 sankuai.com 后，multica.sankuai.com 将归入 multica；支持多级前缀如 awp.sankuai.com"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.4" r="0.4" fill="currentColor" stroke="none"/></svg><span class="hint-tip">填入公司或平台根域（如 <span class="hint-tip-strong">sankuai.com</span>），其子域会按二级服务自动拆组（<span class="hint-tip-strong">multica.sankuai.com → multica</span>）；支持多级前缀。</span></span></span>
+            <div id="siteSplitList" class="rule-hosts">
+              <input id="siteSplitInput" class="host-add-input" type="text" placeholder="+ 添加根域" aria-label="添加按子域拆分的根域" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+            </div>
           </div>
-          <div class="rules-io-links">
-            <button id="addCurrentHostBtn" class="rules-io-link" title="把当前标签页域名作为分组规则">＋ 添加域名</button>
-            <button id="importRulesBtn" class="rules-io-icon" title="导入 JSON" aria-label="导入 JSON"><svg viewBox="0 0 20 20"><path d="M10 3v9m0 0L6.5 8.5M10 12l3.5-3.5M4 15.5h12"/></svg></button>
-            <button id="exportRulesBtn" class="rules-io-icon" title="导出规则为 JSON" aria-label="导出"><svg viewBox="0 0 20 20"><path d="M10 14V4m0 0L6.5 7.5M10 4l3.5 3.5M4 15.5h12"/></svg></button>
-          </div>
+          <label class="srow" title="将未命中自定义规则且未成组的散标签放入 Others。"><span class="slabel">未分组归入 Others</span><input type="checkbox" id="optOthersGroup"><span class="toggle-track"></span></label>
         </div>
-        <div class="rules-search" id="rulesSearchWrap">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L20.5 20.5"/></svg>
-          <input id="rulesSearch" type="text" placeholder="搜索分组名或域名…" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-label="搜索分组规则">
-          <span id="rulesSearchCount" class="rules-search-count" role="status"></span>
-          <button id="rulesSearchClear" class="rules-search-clear" type="button" title="清除搜索" aria-label="清除搜索">✕</button>
+        <div class="rules-sticky-head">
+          <div class="rules-head-row">
+            <div class="rules-title-block">
+              <div class="rules-title">按域名自动归类<span id="rulesDirtyDot" class="dirty-dot" title="规则有未保存的修改"></span><span class="hint-icon" tabindex="0" role="note" aria-label="默认精确匹配单机；要含所有子域请写 *.域名(如 *.bilibili.com)或开启通配开关"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.4" r="0.4" fill="currentColor" stroke="none"/></svg><span class="hint-tip">默认<span class="hint-tip-strong">精确匹配单机</span>；要含所有子域请写 <span class="hint-tip-strong">*.域名</span>（如 *.bilibili.com）或开启通配开关；要按板块细分写 <span class="hint-tip-strong">域名/前缀</span>（如 github.com/myid，仅精确主机可带路径）</span></span></div>
+            </div>
+            <div class="rules-io-links">
+              <button id="addCurrentHostBtn" class="rules-io-link" title="把当前标签页域名作为分组规则">＋ 添加域名</button>
+              <button id="importRulesBtn" class="rules-io-icon" title="导入 JSON" aria-label="导入 JSON"><svg viewBox="0 0 20 20"><path d="M10 3v9m0 0L6.5 8.5M10 12l3.5-3.5M4 15.5h12"/></svg></button>
+              <button id="exportRulesBtn" class="rules-io-icon" title="导出规则为 JSON" aria-label="导出"><svg viewBox="0 0 20 20"><path d="M10 14V4m0 0L6.5 7.5M10 4l3.5 3.5M4 15.5h12"/></svg></button>
+            </div>
+          </div>
+          <div class="rules-search" id="rulesSearchWrap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L20.5 20.5"/></svg>
+            <input id="rulesSearch" type="text" placeholder="搜索分组名或域名…" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-label="搜索分组规则">
+            <span id="rulesSearchCount" class="rules-search-count" role="status"></span>
+            <button id="rulesSearchClear" class="rules-search-clear" type="button" title="清除搜索" aria-label="清除搜索">✕</button>
+          </div>
         </div>
         <div id="rulesEmpty" class="rules-empty">没有匹配的分组或域名</div>
         <div id="rulesList" class="rules-list"></div>
@@ -3877,7 +4090,6 @@
                 <option value="linear">Linear</option>
                 <option value="ink">Ink</option>
                 <option value="sky">Sky</option>
-                <option value="deepseek">DeepSeek</option>
               </select>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
             </span>
@@ -3903,6 +4115,11 @@
           </div>
           <button id="cleanBtn" class="srow sbtn"><span class="slabel">清理 7 天未用标签</span><span class="keycaps"><span class="kbd"><span class="k-cmd"></span></span><span class="kbd">⇧</span><span class="kbd">K</span></span></button>
         </div>
+        <div class="sbox" aria-label="视图标签显示">
+          <label class="srow" title="在顶部标签栏显示「分组」视图"><span class="slabel">显示「分组」视图</span><input type="checkbox" id="optViewGrouped" data-view-toggle="grouped"><span class="toggle-track"></span></label>
+          <label class="srow" title="在顶部标签栏显示「最近使用」视图"><span class="slabel">显示「最近使用」视图</span><input type="checkbox" id="optViewRecent" data-view-toggle="recent"><span class="toggle-track"></span></label>
+          <label class="srow" title="在顶部标签栏显示「当前窗口」视图"><span class="slabel">显示「当前窗口」视图</span><input type="checkbox" id="optViewCurrent" data-view-toggle="current"><span class="toggle-track"></span></label>
+        </div>
         <div class="sbox">
           <div class="srow">
             <span class="slabel">配置备份<span id="backupDirtyDot" class="dirty-dot" title="配置较上次导出有变更"></span></span>
@@ -3914,6 +4131,19 @@
           </div>
           <div class="srow srow-backup-status">
             <span class="svalue" id="backupStateLabel">尚未导出备份</span>
+          </div>
+        </div>
+        <div class="sbox" aria-label="版本更新">
+          <div class="srow">
+            <span class="slabel">版本更新<span id="updateDot" class="dirty-dot update-dot" title="发现新版本"></span></span>
+            <span class="backup-pos">
+              <button id="checkUpdateBtn" class="rules-io-link" title="检查 GitHub 仓库是否有新版本">检查更新</button>
+              <button id="openUpdateBtn" class="rules-io-link" title="查看一键原地更新脚本命令与重载扩展">更新脚本…</button>
+            </span>
+          </div>
+          <label class="srow" title="开启后每天静默检查 GitHub 最新版本，有更新时在设置页亮点提醒。"><span class="slabel">自动检查更新</span><input type="checkbox" id="optAutoCheckUpdate"><span class="toggle-track"></span></label>
+          <div class="srow srow-backup-status">
+            <span class="svalue" id="updateStateLabel">当前 v— · 点击检查更新</span>
           </div>
         </div>
         <div class="help-card">

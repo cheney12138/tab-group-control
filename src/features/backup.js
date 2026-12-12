@@ -56,13 +56,14 @@ const LEGACY_STATE_FIELDS = ['id', 'folder', 'needAuth', 'hint', 'mode'];
 // 进备份的 chrome.storage.local 键(白名单 —— 恢复时也按它过滤,
 // 手改过的 JSON 塞不进别的键)
 const LOCAL_KEYS = [
-  'groupRules', 'autoGroupEnabled', 'othersGroupEnabled',
-  'forceMotionEnabled', 'openAsWindowEnabled',
+  'groupRules', 'autoGroupEnabled', 'othersGroupEnabled', 'siteGroupEnabled',
+  'siteSplitDomains', 'forceMotionEnabled', 'openAsWindowEnabled',
+  'autoCheckUpdateEnabled',
 ];
 // 进备份的 localStorage 偏好键(同一份白名单口径)
 const PREF_KEYS = [
   'tgs-theme', 'tgs-accent', 'tgs-accent-linear', 'tgs-deletekey',
-  'tgs-showurl', 'tgs-force-motion',
+  'tgs-showurl', 'tgs-force-motion', 'tgs-enabled-views',
 ];
 
 function fingerprint(obj) {

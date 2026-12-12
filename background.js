@@ -69,20 +69,112 @@ function colorForGroup(name) {
 // 状态就绪 Promise: worker 冷启动时 storage 读取是异步的,事件若在读取完成前
 // 到达会读到默认值 true(曾导致"关了开关仍归组")——归组前 await 就绪标记
 let autoGroupEnabled = true;
+// 按网站自动分组开关: 未命中自定义规则时同窗口同站 >=2 个自动成组(默认关闭)
+let siteGroupEnabled = false;
+// 按子域拆分的根域列表(例如 ['sankuai.com'] → multica.sankuai.com 归 multica)
+let siteSplitDomains = [];
 // Others 兜底开关: 未命中规则的散标签是否归入 Others 组。
 // 关闭时规则只管命中的域名,其余标签保持散着(可选配置,默认开保持旧行为)
 let othersEnabled = true;
-let switchReady = chrome.storage.local.get(['autoGroupEnabled', 'othersGroupEnabled'])
-  .then((s) => {
-    autoGroupEnabled = s?.autoGroupEnabled !== false;
-    othersEnabled = s?.othersGroupEnabled !== false;
-  })
-  .catch(() => {}); // 读取失败保持默认开
+
+function normalizeSplitList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const d = normalizeSplitDomain(item);
+    if (d && !seen.has(d)) {
+      seen.add(d);
+      out.push(d);
+    }
+  }
+  return out;
+}
+
+function sameSplitList(a, b) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+let splitInitInFlight = null;
+async function ensureSiteSplitDomainsInitialized() {
+  if (splitInitInFlight) return splitInitInFlight;
+  splitInitInFlight = (async () => {
+    const stored = await chrome.storage.local.get(['siteSplitDomains', 'groupRules']);
+    if (stored && 'siteSplitDomains' in stored) {
+      siteSplitDomains = normalizeSplitList(stored.siteSplitDomains);
+      return siteSplitDomains;
+    }
+    const inferred = inferSplitDomainsFromRules(stored?.groupRules || {});
+    siteSplitDomains = inferred;
+    await chrome.storage.local.set({ siteSplitDomains: inferred });
+    return siteSplitDomains;
+  })().finally(() => {
+    splitInitInFlight = null;
+  });
+  return splitInitInFlight;
+}
+
+let reconcileChain = Promise.resolve();
+function reconcileSiteSplitChange() {
+  const run = reconcileChain.then(async () => {
+    await groupExistingTabs();
+    await pruneStaleAutoSiteNames();
+    await tidyGroups();
+    await pruneStaleAutoSiteNames();
+    refreshSnapshot();
+  });
+  reconcileChain = run.then(() => {}, () => {});
+  return run;
+}
+
+let switchReady = chrome.storage.local.get([
+  'autoGroupEnabled', 'othersGroupEnabled', 'siteGroupEnabled', 'siteSplitDomains',
+]).then((s) => {
+  autoGroupEnabled = s?.autoGroupEnabled !== false;
+  othersEnabled = s?.othersGroupEnabled !== false;
+  siteGroupEnabled = s?.siteGroupEnabled === true;
+  siteSplitDomains = normalizeSplitList(s?.siteSplitDomains);
+  if (siteGroupEnabled && !('siteSplitDomains' in (s || {}))) {
+    // 不阻塞 switchReady 死锁: 异步初始化完再补跑归组整理
+    ensureSiteSplitDomainsInitialized().then(() => {
+      if (autoGroupEnabled && siteGroupEnabled) {
+        return reconcileSiteSplitChange();
+      }
+    }).catch(() => {});
+  }
+}).catch(() => {}); // 读取失败保持默认
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && 'autoGroupEnabled' in changes) {
     autoGroupEnabled = changes.autoGroupEnabled.newValue !== false;
     switchReady = Promise.resolve(); // onChanged 已是最新的,无需再等
     console.log('[TGS] 自动分组:', autoGroupEnabled ? '开启' : '关闭');
+  }
+  if (area === 'local' && 'siteGroupEnabled' in changes) {
+    const nextEnabled = changes.siteGroupEnabled.newValue === true;
+    switchReady = Promise.resolve();
+    if (nextEnabled !== siteGroupEnabled) {
+      siteGroupEnabled = nextEnabled;
+      console.log('[TGS] 按网站自动分组:', siteGroupEnabled ? '开启' : '关闭');
+      if (siteGroupEnabled) {
+        ensureSiteSplitDomainsInitialized().then(() => {
+          if (autoGroupEnabled && siteGroupEnabled) {
+            return reconcileSiteSplitChange();
+          }
+        }).catch(() => {});
+      } else {
+        dissolveAutoSiteGroups();
+      }
+    }
+  }
+  if (area === 'local' && 'siteSplitDomains' in changes) {
+    const next = normalizeSplitList(changes.siteSplitDomains.newValue);
+    if (!sameSplitList(next, siteSplitDomains)) {
+      siteSplitDomains = next;
+      switchReady = Promise.resolve();
+      if (autoGroupEnabled && siteGroupEnabled) {
+        reconcileSiteSplitChange();
+      }
+    }
   }
   if (area === 'local' && 'othersGroupEnabled' in changes) {
     othersEnabled = changes.othersGroupEnabled.newValue !== false;
@@ -116,6 +208,67 @@ chrome.storage.onChanged.addListener((changes, area) => {
     manualReady = Promise.resolve(); // onChanged 已是最新的, 无需再等冷启动读取
   }
 });
+
+// ---- 托管网站组名集合 (Auto Site Group Names) ----
+// 记录引擎自动建出来的网站组名(仅在无同名组时新建并标记, 绝不篡夺用户手动建的同名组)
+let autoSiteGroupNames = new Set();
+let siteGroupsReady = chrome.storage.local.get('autoSiteGroupNames').then((s) => {
+  if (Array.isArray(s?.autoSiteGroupNames)) {
+    autoSiteGroupNames = new Set(s.autoSiteGroupNames.filter(x => typeof x === 'string' && x));
+  }
+}).catch(() => {});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && 'autoSiteGroupNames' in changes) {
+    const next = Array.isArray(changes.autoSiteGroupNames.newValue) ? changes.autoSiteGroupNames.newValue : [];
+    autoSiteGroupNames = new Set(next.filter(x => typeof x === 'string' && x));
+    siteGroupsReady = Promise.resolve();
+  }
+});
+
+function persistAutoSiteGroupNames() {
+  return chrome.storage.local.set({ autoSiteGroupNames: [...autoSiteGroupNames] }).catch(() => {});
+}
+
+function addAutoSiteGroupName(name) {
+  if (!name || autoSiteGroupNames.has(name)) return Promise.resolve();
+  autoSiteGroupNames.add(name);
+  return persistAutoSiteGroupNames();
+}
+
+function removeAutoSiteGroupName(name) {
+  if (!name || !autoSiteGroupNames.has(name)) return Promise.resolve();
+  autoSiteGroupNames.delete(name);
+  return persistAutoSiteGroupNames();
+}
+
+function clearAutoSiteGroupNames() {
+  if (!autoSiteGroupNames.size) return Promise.resolve();
+  autoSiteGroupNames.clear();
+  return persistAutoSiteGroupNames();
+}
+
+function isAutoSiteGroupName(title) {
+  return !!title && autoSiteGroupNames.has(title) && !isRuleGroupName(title);
+}
+
+function isEngineManagedGroupName(title) {
+  return title === 'Others' || isRuleGroupName(title) || isAutoSiteGroupName(title);
+}
+
+function isCustomManualGroup(group) {
+  return !!(group && group.title && !isEngineManagedGroupName(group.title));
+}
+
+// 站点组名解析: 若短名已被自定义规则占用, 回退到 siteRoot; 仍冲突则返回 null
+function resolveSiteGroupName(url) {
+  const name = siteGroupNameOfUrl(url, siteSplitDomains);
+  if (!name) return null;
+  if (!isRuleGroupName(name)) return name;
+  const root = siteRootOfUrl(url, siteSplitDomains);
+  if (root && root !== name && !isRuleGroupName(root)) return root;
+  return null;
+}
 
 function markTabsManual(tabIds) {
   const ids = Array.isArray(tabIds) ? tabIds : [tabIds];
@@ -180,23 +333,56 @@ async function queryGroupsByExactTitle(title, windowId) {
 }
 
 // 归组原子操作: 同窗口找同名组 → 并入;没有则新建并命名上色。
-// doAutoGroupTab 主路径 / "No group with id" 重试 / 规则删除迁移 三处共用
+// 支持批量归组(同窗口多标签)与自动移出护卫(防止 tabs.onUpdated 误判为手动操作)
 const autoGroupingTabIds = new Set();
-async function attachTabToGroup(tab, groupName) {
-  autoGroupingTabIds.add(tab.id);
+
+async function ungroupTabsByEngine(tabIds) {
+  const ids = (Array.isArray(tabIds) ? tabIds : [tabIds]).filter(id => id && id > 0);
+  if (!ids.length) return;
+  for (const id of ids) autoGroupingTabIds.add(id);
   try {
-    const existing = await queryGroupsByExactTitle(groupName, tab.windowId);
+    await chrome.tabs.ungroup(ids);
+  } finally {
+    setTimeout(() => {
+      for (const id of ids) autoGroupingTabIds.delete(id);
+    }, 300);
+  }
+}
+
+async function attachTabsToGroup(tabs, groupName, windowId, { markAutoSite = false } = {}) {
+  const list = (Array.isArray(tabs) ? tabs : [tabs]).filter(t => t && t.id > 0);
+  if (!list.length) return;
+  const tabIds = list.map(t => t.id);
+  const winId = windowId || list[0].windowId;
+  for (const id of tabIds) autoGroupingTabIds.add(id);
+  try {
+    const existing = await queryGroupsByExactTitle(groupName, winId);
     if (existing.length) {
-      await chrome.tabs.group({ tabIds: [tab.id], groupId: existing[0].id });
+      const toMove = list.filter(t => t.groupId !== existing[0].id).map(t => t.id);
+      if (toMove.length) {
+        await chrome.tabs.group({ tabIds: toMove, groupId: existing[0].id });
+      }
     } else {
-      const newGroupId = await chrome.tabs.group({ tabIds: [tab.id] });
+      const newGroupId = await chrome.tabs.group({
+        tabIds,
+        ...(winId ? { createProperties: { windowId: winId } } : {}),
+      });
       await chrome.tabGroups.update(newGroupId, {
         title: groupName, color: colorForGroup(groupName),
       });
+      if (markAutoSite) {
+        await addAutoSiteGroupName(groupName);
+      }
     }
   } finally {
-    setTimeout(() => autoGroupingTabIds.delete(tab.id), 300);
+    setTimeout(() => {
+      for (const id of tabIds) autoGroupingTabIds.delete(id);
+    }, 300);
   }
+}
+
+async function attachTabToGroup(tab, groupName) {
+  await attachTabsToGroup([tab], groupName, tab.windowId, { markAutoSite: false });
 }
 
 // ---- 手动建组/并入: 唯一性只在"落库"层保证 (docs/group-uniqueness.md) ----
@@ -241,6 +427,7 @@ function syncManualFlagAfterGrouping(tabIds, title) {
 //      正是 docs/group-uniqueness.md 全篇在防的东西)。写 storage 即够了 ——
 //      onChanged 会重建匹配索引并跑存量归组, 这里不再自己动一遍。
 async function renameOrRecolorGroup({ groupId, title, color, renameRule }) {
+  await siteGroupsReady;
   const group = await chrome.tabGroups.get(groupId);
   const oldTitle = group.title || '';
   // 精确比对: query({title}) 的通配符语义会把 '任务?'/'*' 当成同名(见 queryGroupsByExactTitle)
@@ -254,6 +441,13 @@ async function renameOrRecolorGroup({ groupId, title, color, renameRule }) {
   const patch = { title };
   if (GROUP_COLORS.includes(color)) patch.color = color;
   await chrome.tabGroups.update(groupId, patch);
+
+  if (oldTitle && oldTitle !== title && autoSiteGroupNames.has(oldTitle)) {
+    const remaining = await queryGroupsByExactTitle(oldTitle).catch(() => []);
+    if (!remaining.length) {
+      await removeAutoSiteGroupName(oldTitle);
+    }
+  }
 
   let ruleRenamed = false;
   if (renameRule && oldTitle && oldTitle !== title) {
@@ -281,54 +475,103 @@ async function dissolveGroup(groupId) {
   return { count: members.length };
 }
 
-async function doAutoGroupTab(tab) {
+async function doAutoGroupTabOnce(tab) {
   await switchReady; // 确保 storage 状态已加载(worker 冷启动竞态)
   await manualReady; // 同上: 手动保护白名单未就绪时不能做"是否受保护"的判断
-  if (!autoGroupEnabled) return;
-  if (!tab || !tab.url || tab.url.startsWith('chrome')) return;
+  await siteGroupsReady;
+  if (!autoGroupEnabled || !tab || !tab.id) return;
+  const liveTab = await chrome.tabs.get(tab.id).catch(() => null);
+  if (!liveTab) return;
+  tab = liveTab;
+  if (!tab.url || tab.url.startsWith('chrome')) return;
   // 保护 1: 手动干预移动过的标签(Chrome标签栏手动移动/弹窗拖拽/恢复)，自动规则一律忽略
   if (manualTabIds.has(tab.id)) return;
-  // 命中规则 → 规则组;未命中 → Others 兜底组(可配置: othersGroupEnabled
-  // 关闭时未命中域名保持散着,规则只管命中的)
-  const hit = matchGroup(tab.url);
-  if (!hit && !othersEnabled) return;
-  const groupName = hit || 'Others';
-  try {
-    // 已在同名组里则跳过(避免 onUpdated 反复触发时抖动)
-    if (tab.groupId && tab.groupId !== -1) {
-      const current = await chrome.tabGroups.get(tab.groupId).catch(() => null);
-      if (current && current.title === groupName) return;
-      // 保护 2: 若标签当前已在非规则的手动/工作区组中(组名不在任何规则内且非Others), 不被自动规则拆散
-      const isCustomManualGroup = current && current.title && current.title !== 'Others' && !isRuleGroupName(current.title);
-      if (isCustomManualGroup) return;
+
+  const current = (tab.groupId && tab.groupId !== -1)
+    ? await chrome.tabGroups.get(tab.groupId).catch(() => null)
+    : null;
+  // 保护 2: 若标签当前已在非规则/非引擎托管的手动组中, 不被自动规则拆散
+  if (isCustomManualGroup(current)) return;
+
+  // Layer 1 · 自定义规则
+  const ruleHit = matchGroup(tab.url);
+  if (ruleHit) {
+    if (current?.title === ruleHit) return;
+    await attachTabToGroup(tab, ruleHit);
+    return;
+  }
+
+  // Layer 2 · 按网站自动分组(同窗口同站 >= 2 才建组)
+  if (siteGroupEnabled) {
+    const siteName = resolveSiteGroupName(tab.url);
+    if (siteName) {
+      if (current?.title === siteName) return;
+      const existing = await queryGroupsByExactTitle(siteName, tab.windowId);
+      if (existing.length) {
+        await attachTabsToGroup([tab], siteName, tab.windowId, { markAutoSite: false });
+        return;
+      }
+      const [winTabs, winGroups] = await Promise.all([
+        chrome.tabs.query({ windowId: tab.windowId }),
+        chrome.tabGroups.query({ windowId: tab.windowId }),
+      ]);
+      const groupById = new Map(winGroups.map(g => [g.id, g]));
+      const peers = winTabs.filter((t) => {
+        if (!t.url || t.url.startsWith('chrome')) return false;
+        if (manualTabIds.has(t.id)) return false;
+        if (matchGroup(t.url)) return false;
+        if (resolveSiteGroupName(t.url) !== siteName) return false;
+        const g = (t.groupId && t.groupId !== -1) ? groupById.get(t.groupId) : null;
+        if (isCustomManualGroup(g)) return false;
+        return true;
+      });
+      if (peers.length >= 2) {
+        await attachTabsToGroup(peers, siteName, tab.windowId, { markAutoSite: true });
+        return;
+      }
     }
-    await attachTabToGroup(tab, groupName);
+  }
+
+  // Layer 3 · Others 兜底 / 保持散标签
+  if (othersEnabled) {
+    if (current?.title === 'Others') return;
+    await attachTabToGroup(tab, 'Others');
+    return;
+  }
+  if (current && isAutoSiteGroupName(current.title)) {
+    await ungroupTabsByEngine([tab.id]);
+  }
+}
+
+async function doAutoGroupTab(tab) {
+  try {
+    await doAutoGroupTabOnce(tab);
   } catch (e) {
     // 竞态兜底: "No group with id" = 查到的组在归组调用前已被删(空组消亡
     // /同名组被 tidy 合并/窗口关闭)。重查一次,没有就重建——组只是壳,
     // 标签才是数据,重建无损。队列化后此路径已罕见,属最后防线
     if (/No group with id/i.test(String(e?.message || ''))) {
       try {
-        await attachTabToGroup(tab, groupName);
+        await doAutoGroupTabOnce(tab);
         return;
       } catch (e2) {
-        console.error(`归组重试失败(${groupName}):`, e2);
+        if (/No tab with id/i.test(String(e2?.message || ''))) return;
+        console.error('归组重试失败:', e2);
         return;
       }
     }
     // 标签本身已关闭(批量关闭/清理与 onUpdated 归组赛跑): 无物可归, 直接跳过
     if (/No tab with id/i.test(String(e?.message || ''))) return;
-    console.error(`归组失败(${groupName}):`, e);
+    console.error('归组失败:', e);
   }
 }
 
 // 启动/安装/规则保存时: 批量归组存量标签。
-// 规则优先: 命中规则的标签无论当前在哪个组(含 Others/旧规则组)都迁入规则组——
-// "已在组里"只代表历史状态,不代表用户意志(全自动管理场景没有手动分组)。
-// 未命中规则的: 散着的归入 Others 兜底,已在其他组里的不动(避免规则外乱迁)
+// 第一遍先处理 Layer 1 自定义规则; 第二遍处理未命中规则的标签(按网站分桶 / Others 兜底)
 async function groupExistingTabs() {
   await switchReady;
   await manualReady; // 白名单就绪后再扫存量, 否则冷启动会把受保护标签全搬一遍
+  await siteGroupsReady;
   if (!autoGroupEnabled) return;
   try {
     // 先从 storage 重读规则重建索引——归组消息可能与 storage.onChanged
@@ -336,37 +579,168 @@ async function groupExistingTabs() {
     // 这里自读自建,不依赖外部时序
     const stored = await chrome.storage.local.get('groupRules');
     if (stored?.groupRules) rebuildHostIndex(stored.groupRules);
-    const tabs = await chrome.tabs.query({});
+    const [tabs, groups] = await Promise.all([
+      chrome.tabs.query({}),
+      chrome.tabGroups.query({}),
+    ]);
+    const groupById = new Map(groups.map(g => [g.id, g]));
     let grouped = 0;
+
+    // 第一遍: Layer 1 自定义规则
     for (const tab of tabs) {
       if (!tab.url || tab.url.startsWith('chrome')) continue;
-      // 保护 1: 手动干预移动过的标签，跳过存量自动归组
-      if (manualTabIds.has(tab.id)) {
-        continue;
-      }
-      // 保护 2: 自定义手动工作区组中的标签，跳过存量自动归组，避免被死磕强拆
-      if (tab.groupId && tab.groupId !== -1) {
-        const curGroup = await chrome.tabGroups.get(tab.groupId).catch(() => null);
-        if (curGroup && curGroup.title && curGroup.title !== 'Others' && !isRuleGroupName(curGroup.title)) {
-          continue;
-        }
-      }
+      if (manualTabIds.has(tab.id)) continue;
+      const curGroup = (tab.groupId && tab.groupId !== -1) ? groupById.get(tab.groupId) : null;
+      if (isCustomManualGroup(curGroup)) continue;
       const hit = matchGroup(tab.url);
       if (hit) {
-        // 命中规则: 任何状态都归入规则组(autoGroupTab 内部会跳过已在同名组的)
-        await autoGroupTab(tab);
-        grouped += 1;
-      } else if (tab.groupId === -1 || !tab.groupId) {
-        // 未命中且散着: Others 兜底
         await autoGroupTab(tab);
         grouped += 1;
       }
-      // 未命中且已在某组: 不动
     }
+
+    // 第二遍: 未命中自定义规则的标签
+    const [freshTabs, freshGroups] = await Promise.all([
+      chrome.tabs.query({}),
+      chrome.tabGroups.query({}),
+    ]);
+    const freshGroupById = new Map(freshGroups.map(g => [g.id, g]));
+
+    if (siteGroupEnabled) {
+      const buckets = new Map(); // `${windowId}\0${siteName}` -> { windowId, siteName, tabs }
+      const unmatched = [];
+      for (const tab of freshTabs) {
+        if (!tab.url || tab.url.startsWith('chrome')) continue;
+        if (manualTabIds.has(tab.id)) continue;
+        const curGroup = (tab.groupId && tab.groupId !== -1) ? freshGroupById.get(tab.groupId) : null;
+        if (isCustomManualGroup(curGroup)) continue;
+        if (matchGroup(tab.url)) continue;
+        const siteName = resolveSiteGroupName(tab.url);
+        if (!siteName) {
+          unmatched.push(tab);
+          continue;
+        }
+        const key = `${tab.windowId}\0${siteName}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = { windowId: tab.windowId, siteName, tabs: [] };
+          buckets.set(key, bucket);
+        }
+        bucket.tabs.push(tab);
+      }
+
+      for (const { windowId, siteName, tabs: bucketTabs } of buckets.values()) {
+        const existingGroup = freshGroups.find(
+          g => g.windowId === windowId && (g.title || '') === siteName
+        );
+        if (existingGroup || bucketTabs.length >= 2) {
+          const toMove = existingGroup
+            ? bucketTabs.filter(t => t.groupId !== existingGroup.id)
+            : bucketTabs;
+          if (toMove.length) {
+            await enqueueGroupOp(() => attachTabsToGroup(toMove, siteName, windowId, { markAutoSite: true }));
+            grouped += toMove.length;
+          }
+        } else {
+          unmatched.push(...bucketTabs);
+        }
+      }
+
+      for (const tab of unmatched) {
+        const curGroup = (tab.groupId && tab.groupId !== -1) ? freshGroupById.get(tab.groupId) : null;
+        if (tab.groupId === -1 || !tab.groupId) {
+          if (othersEnabled) {
+            await autoGroupTab(tab);
+            grouped += 1;
+          }
+        } else if (curGroup && isAutoSiteGroupName(curGroup.title)) {
+          if (othersEnabled) {
+            await enqueueGroupOp(() => attachTabToGroup(tab, 'Others'));
+          } else {
+            await enqueueGroupOp(() => ungroupTabsByEngine([tab.id]));
+          }
+          grouped += 1;
+        }
+      }
+    } else {
+      for (const tab of freshTabs) {
+        if (!tab.url || tab.url.startsWith('chrome')) continue;
+        if (manualTabIds.has(tab.id)) continue;
+        const curGroup = (tab.groupId && tab.groupId !== -1) ? freshGroupById.get(tab.groupId) : null;
+        if (isCustomManualGroup(curGroup)) continue;
+        if (matchGroup(tab.url)) continue;
+        if ((tab.groupId === -1 || !tab.groupId) && othersEnabled) {
+          await autoGroupTab(tab);
+          grouped += 1;
+        }
+      }
+    }
+
     if (grouped > 0) console.log(`[TGS] 存量归组: ${grouped} 个标签`);
     refreshSnapshot();
   } catch (e) {
     console.error('存量归组失败:', e);
+  }
+}
+
+// 清理已不在任何窗口存在的失效自动网站组名
+async function pruneStaleAutoSiteNames() {
+  await siteGroupsReady;
+  if (!autoSiteGroupNames.size) return;
+  try {
+    const groups = await chrome.tabGroups.query({});
+    const liveTitles = new Set(groups.map(g => g.title || '').filter(Boolean));
+    let changed = false;
+    for (const name of [...autoSiteGroupNames]) {
+      if (!liveTitles.has(name)) {
+        autoSiteGroupNames.delete(name);
+        changed = true;
+      }
+    }
+    if (changed) await persistAutoSiteGroupNames();
+  } catch (e) {
+    console.error('清理无效自动网站组名失败:', e);
+  }
+}
+
+// 关闭「按网站自动分组」时: 把引擎托管的网站组迁回 Others 或解散为散标签
+function dissolveAutoSiteGroups() {
+  return enqueueGroupOp(() => doDissolveAutoSiteGroups());
+}
+
+async function doDissolveAutoSiteGroups() {
+  await switchReady;
+  await manualReady;
+  await siteGroupsReady;
+  if (autoSiteGroupNames.size === 0) return;
+  try {
+    const [groups, tabs] = await Promise.all([
+      chrome.tabGroups.query({}),
+      chrome.tabs.query({}),
+    ]);
+    const targetGroupIds = new Set(
+      groups.filter(g => isAutoSiteGroupName(g.title)).map(g => g.id)
+    );
+    if (targetGroupIds.size) {
+      const targetTabs = tabs.filter(t => targetGroupIds.has(t.groupId) && !manualTabIds.has(t.id));
+      if (othersEnabled) {
+        const byWin = new Map();
+        for (const t of targetTabs) {
+          if (!byWin.has(t.windowId)) byWin.set(t.windowId, []);
+          byWin.get(t.windowId).push(t);
+        }
+        for (const [windowId, winTabs] of byWin) {
+          await attachTabsToGroup(winTabs, 'Others', windowId);
+        }
+      } else {
+        const tabIds = targetTabs.map(t => t.id);
+        if (tabIds.length) await ungroupTabsByEngine(tabIds);
+      }
+    }
+    await clearAutoSiteGroupNames();
+    refreshSnapshot();
+  } catch (e) {
+    console.error('解散自动网站组失败:', e);
   }
 }
 
@@ -485,7 +859,17 @@ chrome.tabs.onRemoved.addListener(refreshSnapshot);
 // 存在性判断: 老环境/受限环境可能没有这些事件, 缺了也不该让 worker 挂掉
 if (chrome.tabGroups?.onCreated) chrome.tabGroups.onCreated.addListener(() => refreshSnapshot());
 if (chrome.tabGroups?.onUpdated) chrome.tabGroups.onUpdated.addListener(() => refreshSnapshot());
-if (chrome.tabGroups?.onRemoved) chrome.tabGroups.onRemoved.addListener(() => refreshSnapshot());
+if (chrome.tabGroups?.onRemoved) chrome.tabGroups.onRemoved.addListener((group) => {
+  refreshSnapshot();
+  if (group?.title && autoSiteGroupNames.has(group.title)) {
+    enqueueGroupOp(async () => {
+      await siteGroupsReady;
+      if (!autoSiteGroupNames.has(group.title)) return;
+      const remaining = await queryGroupsByExactTitle(group.title).catch(() => []);
+      if (!remaining.length) await removeAutoSiteGroupName(group.title);
+    });
+  }
+});
 // 切换窗口不触发 tabs.onActivated——这里补压 MRU 栈,否则窗口间的
 // 来回切换全不进栈,⌥E 互跳会跳过它们(多窗口下"失灵"的主因)。
 // WINDOW_ID_NONE = 所有窗口失焦(切去了别的 app),不压
@@ -635,7 +1019,7 @@ async function cleanupRemovedRules(oldRules, newRules) {
 async function moveTabFromRemovedRule(tab, fromTitle) {
   try {
     if (!othersEnabled) {
-      await chrome.tabs.ungroup(tab.id);
+      await ungroupTabsByEngine([tab.id]);
       return;
     }
     await attachTabToGroup(tab, 'Others');
@@ -655,7 +1039,7 @@ async function ungroupAllOthersGroups() {
     const tabs = await chrome.tabs.query({});
     const memberIds = tabs.filter(t => groupIds.has(t.groupId)).map(t => t.id);
     if (memberIds.length) {
-      await chrome.tabs.ungroup(memberIds);
+      await ungroupTabsByEngine(memberIds);
       console.log(`[TGS] Others 兜底关闭: 解散 ${memberIds.length} 个标签`);
     }
     refreshSnapshot();
@@ -810,6 +1194,75 @@ chrome.windows.onBoundsChanged.addListener(async (win) => {
     left: win.left, top: win.top, width: win.width, height: win.height } });
 });
 
+// ---- 版本检查（静默每日最多一次，不阻塞 worker） ----
+const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/cheney12138/tab-group-control/main/manifest.json';
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const UPDATE_FETCH_TIMEOUT_MS = 5000;
+
+function compareVersions(a, b) {
+  const segs = (v) => String(v ?? '')
+    .trim()
+    .replace(/^v/i, '')
+    .split('.')
+    .map((p) => (/^\d+$/.test(p.trim()) ? Number(p.trim()) : 0));
+  const pa = segs(a);
+  const pb = segs(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+async function checkForUpdates({ force = false } = {}) {
+  let prevState = null;
+  try {
+    const stored = await chrome.storage.local.get(['autoCheckUpdateEnabled', 'updateState']);
+    prevState = stored?.updateState || null;
+    if (!force) {
+      if (stored?.autoCheckUpdateEnabled === false) {
+        return { ok: true, skipped: true, state: prevState };
+      }
+      if (prevState?.checkedAt && (Date.now() - prevState.checkedAt < UPDATE_CHECK_INTERVAL_MS)) {
+        return { ok: true, cached: true, state: prevState };
+      }
+    }
+  } catch (e) {
+    if (!force) return null;
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), UPDATE_FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(UPDATE_MANIFEST_URL, { cache: 'no-store', signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const remote = await res.json();
+    const latestVersion = typeof remote?.version === 'string' ? remote.version.trim() : '';
+    if (!latestVersion) throw new Error('无效版本号');
+    const curVersion = chrome.runtime.getManifest().version;
+    const state = {
+      checkedAt: Date.now(),
+      latestVersion,
+      hasUpdate: compareVersions(latestVersion, curVersion) > 0,
+    };
+    await chrome.storage.local.set({ updateState: state });
+    return { ok: true, state };
+  } catch (e) {
+    const error = e?.name === 'AbortError' ? '请求超时' : String(e?.message || e);
+    if (force) return { ok: false, error };
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+setTimeout(() => {
+  checkForUpdates({ force: false }).catch(() => {});
+}, 4000);
+
 // popup 消息: 快照 / 整理触发
 // ---------------------------------------------------------------------------
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -820,6 +1273,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'keepalive') {
     sendResponse({ ok: true });
     return;
+  }
+  if (msg?.type === 'check-update') {
+    checkForUpdates({ force: !!msg.force })
+      .then((res) => {
+        if (res && res.ok === false) {
+          sendResponse({ ok: false, error: res.error || '检查更新失败' });
+        } else {
+          sendResponse({ ok: true, state: res?.state || null });
+        }
+      })
+      .catch((e) => fail(e));
+    return true;
   }
   if (msg?.type === 'open-standalone') {
     // ⌘E 转发(设置"唤起为独立窗口"): 弹出面板自关前请我们开窗;
@@ -912,6 +1377,42 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
     enqueueGroupOp(() => mergeDupGroups({ windowId, title })).then(reply, fail);
+    return true;
+  }
+
+  // 设置「按子域拆分的根域」并立即完成存量迁移 + 清理 + 整理
+  if (msg?.type === 'set-site-split-domains') {
+    (async () => {
+      await switchReady;
+      const domains = normalizeSplitList(msg.domains);
+      siteSplitDomains = domains;
+      await chrome.storage.local.set({ siteSplitDomains: domains });
+      if (autoGroupEnabled && siteGroupEnabled) {
+        await reconcileSiteSplitChange();
+      }
+      return { domains };
+    })().then(reply, fail);
+    return true;
+  }
+
+  // 切换「按网站自动分组」开关: 开启时先完成首次推断与存量迁移, 返回最新 splitDomains
+  if (msg?.type === 'set-site-group-enabled') {
+    (async () => {
+      await switchReady;
+      const enabled = !!msg.enabled;
+      siteGroupEnabled = enabled;
+      await chrome.storage.local.set({ siteGroupEnabled: enabled });
+      if (enabled) {
+        await ensureSiteSplitDomainsInitialized();
+        if (autoGroupEnabled) {
+          await reconcileSiteSplitChange();
+        }
+      } else {
+        await dissolveAutoSiteGroups();
+        refreshSnapshot();
+      }
+      return { enabled: siteGroupEnabled, splitDomains: siteSplitDomains };
+    })().then(reply, fail);
     return true;
   }
 });

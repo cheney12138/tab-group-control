@@ -24,11 +24,12 @@ import { initDnd, moveTabToGroupAction } from './features/dnd.js';
 import { initCloseBatch } from './features/close-batch.js';
 import { initGroupEdit, isGroupEditOpen, closeGroupEdit } from './features/group-edit.js';
 import { initBackup, isBackupRestoreOpen, closeBackupRestore } from './features/backup.js';
+import { initUpdater, isUpdateModalOpen, closeUpdateModal } from './features/updater.js';
 import { initSearch, search, searchValue, closeOneDuplicate, resetCmd } from './features/search.js';
 import { hasMultiSelection, clearMultiSelection, extendMultiSelection, closeMultiSelection } from './features/multi-select.js';
 import { initBlockCaret, refreshBlockCaret } from './features/caret.js';
 import { initRender, render, closeTab, switchTo, copyTabUrl, endEntrance, collapseGroupAnimated, expandGroupAnimated } from './features/render.js';
-import { VIEWS, setView } from './features/views.js';
+import { getEnabledViews, setView } from './features/views.js';
 
 // 性能埋点(无条件输出): 脚本开始执行的时刻。
 
@@ -281,6 +282,12 @@ document.addEventListener('keydown', async (e) => {
       closeGroupEdit();
       return;
     }
+    // 更新脚本弹层优先于设置面板: 弹层叠在面板上, 这一下 Esc 只该关弹层
+    if (isUpdateModalOpen()) {
+      e.preventDefault();
+      closeUpdateModal();
+      return;
+    }
     // 恢复备份弹层优先于设置面板: 弹层是叠在面板上的, 这一下 Esc 只该关弹层
     if (isBackupRestoreOpen()) {
       e.preventDefault();
@@ -329,6 +336,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('.rules-import-layer')) return;
   // 恢复备份弹层同理(textarea 要能点击定位/粘贴)
   if (e.target.closest('.backup-restore-layer')) return;
+  if (e.target.closest('.update-modal-layer')) return;
   // 添加域名弹层: 新建分组输入框需要保持焦点,否则点击就丢焦点无法输入
   if (e.target.closest('.group-pop')) return;
   // 分组编辑卡: 名字输入框同理(卡片自己也在 mousedown 上挡了一层)
@@ -387,18 +395,21 @@ async function handleShortcuts(e) {
     }
     return;
   }
-  // Tab / Shift+Tab: 设置面板打开时切换设置Tab, 否则在 分组 → 最近使用 → 当前窗口 三个视图间循环切换
+  // Tab / Shift+Tab: 设置面板打开时切换设置Tab, 否则在已启用的视图间循环切换
   if (e.key === 'Tab') {
     e.preventDefault();
     if (isSettingsOpen()) {
       toggleSettingsPane();
       return;
     }
-    const idx = VIEWS.indexOf(state.view);
-    const next = e.shiftKey
-      ? VIEWS[(idx - 1 + VIEWS.length) % VIEWS.length]
-      : VIEWS[(idx + 1) % VIEWS.length];
-    setView(next);
+    const enabled = getEnabledViews();
+    if (enabled.length > 1) {
+      const idx = Math.max(0, enabled.indexOf(state.view));
+      const next = e.shiftKey
+        ? enabled[(idx - 1 + enabled.length) % enabled.length]
+        : enabled[(idx + 1) % enabled.length];
+      setView(next);
+    }
     return;
   }
   const units = navUnits();
@@ -631,6 +642,7 @@ initGroupEdit({
 });
 // 配置备份: 写在弹窗侧而不是 background —— service worker 里没有 localStorage(见 backup.js 文件头)
 initBackup();
+initUpdater();
 initSearch({ render });
 // 方块光标: 终端那种实心插入点(2026-11-03 用户口径), 输入链路不变, 只换视觉
 initBlockCaret();

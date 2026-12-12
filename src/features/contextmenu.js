@@ -21,7 +21,7 @@
 
 import { state } from '../core/store.js';
 import { loadCloseScope, loadScopeByKey, computeTargets, rowMemberIds, runCloseBatch } from './close-batch.js';
-import { archiveGroupAction } from './settings.js';
+import { archiveGroupAction, toggleSiteSplitDomainAction } from './settings.js';
 import { openNewGroupCard, openEditGroupCard, dissolveGroupAction, removeFromGroupAction, mergeDupGroupsAction } from './group-edit.js';
 
 // 菜单自己不碰数据: 靶子算完直接交给 close-batch 的 runCloseBatch(它负责撤销条与刷新)。
@@ -114,6 +114,65 @@ function displayName(scope) {
   return scope.group?.title || '(未命名分组)';
 }
 
+function buildSiteSplitMenuItem(group, scope, siteStore) {
+  const title = scope.group?.title || group?.title || '';
+  if (!title || siteStore?.siteGroupEnabled !== true) return null;
+  const autoNames = Array.isArray(siteStore?.autoSiteGroupNames) ? siteStore.autoSiteGroupNames : [];
+  if (!autoNames.includes(title)) return null;
+  if (siteStore?.groupRules && Object.prototype.hasOwnProperty.call(siteStore.groupRules, title)) return null;
+
+  const splitDomains = Array.isArray(siteStore?.siteSplitDomains)
+    ? siteStore.siteSplitDomains.map(d => normalizeSplitDomain(d)).filter(Boolean)
+    : [];
+  const splitSet = new Set(splitDomains);
+  const httpTabs = (scope.members || []).filter(t => {
+    const u = t.url || t.pendingUrl || '';
+    return /^https?:/i.test(u) && ruleHostOfUrl(u);
+  });
+  if (!httpTabs.length) return null;
+
+  const splitBys = new Set();
+  let allHaveSplitBy = true;
+  for (const t of httpTabs) {
+    const info = siteGroupInfoOfUrl(t.url || t.pendingUrl || '', splitDomains);
+    if (!info?.splitBy || !splitSet.has(info.splitBy)) {
+      allHaveSplitBy = false;
+      break;
+    }
+    splitBys.add(info.splitBy);
+  }
+  if (allHaveSplitBy && splitBys.size === 1) {
+    const splitBy = [...splitBys][0];
+    return {
+      label: `合并回主域 (${splitBy})`,
+      run: () => toggleSiteSplitDomainAction(splitBy, false),
+    };
+  }
+
+  const baseRoots = new Set();
+  let hasSubdomain = false;
+  for (const t of httpTabs) {
+    const u = t.url || t.pendingUrl || '';
+    const info = siteGroupInfoOfUrl(u, []);
+    if (!info?.siteRoot) return null;
+    baseRoots.add(info.siteRoot);
+    const host = ruleHostOfUrl(u);
+    if (host && host !== info.siteRoot && host.endsWith('.' + info.siteRoot)) {
+      hasSubdomain = true;
+    }
+  }
+  if (baseRoots.size === 1 && hasSubdomain) {
+    const baseRoot = [...baseRoots][0];
+    if (!splitSet.has(baseRoot)) {
+      return {
+        label: `按子域拆分 (${baseRoot})`,
+        run: () => toggleSiteSplitDomainAction(baseRoot, true),
+      };
+    }
+  }
+  return null;
+}
+
 // 行菜单。tabId 必须是真实存活标签的行(虚拟条目在 render 侧就不会挂上来)
 export async function openTabMenu(tabId, x, y) {
   closeContextMenu();
@@ -183,11 +242,14 @@ export async function openGroupMenu(group, scopeWindowId, x, y) {
   // **不能**用 chrome.tabGroups.query({ title }) 判重名: 它的 title 是**通配匹配**
   // (? = 任意单字符, * = 任意串), 组名叫「任务?」「*」时会把别的组认成同名(实锤见
   // probes/tgs-ctx-tab-live.mjs Case 3.2)。改成取本窗口全量后在 JS 里精确比对。
-  const [scope, windowGroups] = await Promise.all([
+  const [scope, windowGroups, siteStore] = await Promise.all([
     loadScopeByKey(windowId, group ? group.id : GROUP_NONE),
     group?.title
       ? chrome.tabGroups.query(windowId ? { windowId } : {}).catch(() => [])
       : Promise.resolve([]),
+    group?.title
+      ? chrome.storage.local.get(['siteGroupEnabled', 'autoSiteGroupNames', 'siteSplitDomains', 'groupRules']).catch(() => ({}))
+      : Promise.resolve({}),
   ]);
   if (token !== openToken || !scope) return;
   const hasDup = group?.title
@@ -205,6 +267,10 @@ export async function openGroupMenu(group, scopeWindowId, x, y) {
     // 不标红 —— 它不是“丢弃”而是修复; 排最上, 与下面三个组级动作成一类
     if (hasDup) {
       spec.push({ label: '合并同名分组', run: () => mergeDupGroupsAction(scope.group || group) });
+    }
+    const siteSplitItem = buildSiteSplitMenuItem(group, scope, siteStore);
+    if (siteSplitItem) {
+      spec.push(siteSplitItem);
     }
     // 分组编辑(手动): 与规则引擎发身份的路径平行 —— 名字/颜色是“身份”本身,
     // 改名撞车由 background 拒绝(改名不是合并), 规则组的名字连着规则键

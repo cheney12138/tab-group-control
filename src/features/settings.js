@@ -9,11 +9,17 @@ import { themeAssets } from '../core/colors.js';
 import { recentlyRestoredTabs } from '../core/store.js';
 import { loadRulesForEdit } from './rules.js';
 import { refreshBackupStatus } from './backup.js';
+import { refreshUpdateStatus } from './updater.js';
+import { getEnabledViews, setViewVisible } from './views.js';
 
 let actions = null;          // initSettings 注入的 main 侧能力
 let settingsBtn = null;      // 以下元素引用在 initSettings 内赋值
 let settingsPanel = null;
 let optAutoGroup = null;
+let optSiteGroup = null;
+let siteSplitRow = null;
+let siteSplitList = null;
+let siteSplitInput = null;
 let optOthersGroup = null;
 let optForceMotion = null;
 
@@ -70,6 +76,13 @@ export function isSettingsOpen() {
   return !!(settingsPanel && settingsPanel.classList.contains('open'));
 }
 
+function syncViewToggleSwitches() {
+  const enabled = getEnabledViews();
+  document.querySelectorAll('[data-view-toggle]').forEach(el => {
+    el.checked = enabled.includes(el.dataset.viewToggle);
+  });
+}
+
 function openSettingsPanel() {
   if (settingsPanel.classList.contains('open')) return;
   settingsPanel.classList.add('open');
@@ -77,12 +90,15 @@ function openSettingsPanel() {
   clearArchiveUnread();
   loadRulesForEdit();
   loadAutoGroupSwitch();
+  loadSiteGroupSwitch();
   loadOthersGroupSwitch();
   loadForceMotionSwitch();
+  syncViewToggleSwitches();
   renderArchivedList();
   // 每次点开设置面板都重算一次「上次导出 / 有未导出变更」——
   // 配置可能在面板关着时被自动分组 / 右键菜单改过
   refreshBackupStatus().catch(() => {});
+  refreshUpdateStatus().catch(() => {});
   requestAnimationFrame(() => positionTabSlider(document.querySelector('.settings-tabs')));
 }
 
@@ -154,6 +170,82 @@ function applyThemeAccent(theme) {
   if (sw) markActiveSwatch(sw);
 }
 
+function normalizeSplitList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const d = normalizeSplitDomain(item);
+    if (d && !seen.has(d)) {
+      seen.add(d);
+      out.push(d);
+    }
+  }
+  return out;
+}
+
+function renderSiteSplitChips(domains) {
+  if (!siteSplitList) return;
+  siteSplitList.querySelectorAll('.host-chip').forEach(el => el.remove());
+  const list = normalizeSplitList(domains);
+  for (const domain of list) {
+    const chip = document.createElement('span');
+    chip.className = 'host-chip';
+    chip.dataset.domain = domain;
+    const label = document.createElement('span');
+    label.textContent = domain;
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.title = '移除';
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = list.filter(d => d !== domain);
+      updateSiteSplitDomains(next, { toast: `已将 ${domain} 合并回主域` });
+    });
+    chip.appendChild(label);
+    chip.appendChild(delBtn);
+    siteSplitList.insertBefore(chip, siteSplitInput || null);
+  }
+}
+
+function syncSiteSplitSection(enabled, domains) {
+  if (!siteSplitRow) return;
+  siteSplitRow.hidden = !enabled;
+  if (enabled) renderSiteSplitChips(domains);
+}
+
+async function updateSiteSplitDomains(nextDomains, { toast = '' } = {}) {
+  const domains = normalizeSplitList(nextDomains);
+  let finalDomains = domains;
+  const resp = await chrome.runtime.sendMessage({
+    type: 'set-site-split-domains',
+    domains,
+  }).catch(() => null);
+  if (resp?.ok && Array.isArray(resp.domains)) {
+    finalDomains = resp.domains;
+  } else {
+    await chrome.storage.local.set({ siteSplitDomains: domains }).catch(() => {});
+  }
+  syncSiteSplitSection(optSiteGroup?.checked === true, finalDomains);
+  if (toast) showToast(toast);
+  await actions.refreshData({ forceFresh: true });
+  actions.render();
+  return finalDomains;
+}
+
+export async function toggleSiteSplitDomainAction(domain, shouldSplit) {
+  const norm = normalizeSplitDomain(domain);
+  if (!norm) return;
+  const stored = await chrome.storage.local.get('siteSplitDomains').catch(() => ({}));
+  const current = normalizeSplitList(stored?.siteSplitDomains);
+  const next = shouldSplit
+    ? (current.includes(norm) ? current : [...current, norm])
+    : current.filter(d => d !== norm);
+  const toast = shouldSplit ? `已按子域拆分 ${norm}` : `已将 ${norm} 合并回主域`;
+  await updateSiteSplitDomains(next, { toast });
+}
+
 async function loadAutoGroupSwitch() {
   try {
     const stored = await chrome.storage.local.get('autoGroupEnabled');
@@ -161,6 +253,22 @@ async function loadAutoGroupSwitch() {
     optAutoGroup.checked = stored?.autoGroupEnabled !== false;
   } catch (e) {
     optAutoGroup.checked = true;
+  }
+}
+async function loadSiteGroupSwitch() {
+  try {
+    const stored = await chrome.storage.local.get(['siteGroupEnabled', 'siteSplitDomains', 'groupRules']);
+    // 默认关闭
+    const enabled = stored?.siteGroupEnabled === true;
+    if (optSiteGroup) optSiteGroup.checked = enabled;
+    let domains = normalizeSplitList(stored?.siteSplitDomains);
+    if (enabled && !('siteSplitDomains' in (stored || {}))) {
+      domains = inferSplitDomainsFromRules(stored?.groupRules || {});
+    }
+    syncSiteSplitSection(enabled, domains);
+  } catch (e) {
+    if (optSiteGroup) optSiteGroup.checked = false;
+    syncSiteSplitSection(false, []);
   }
 }
 async function loadOthersGroupSwitch() {
@@ -626,6 +734,99 @@ optAutoGroup.addEventListener('change', async () => {
     showToast('自动分组已关闭');
   }
 });
+// 按网站自动分组开关: 未命中自定义规则时同窗口同站 >=2 个自动成组(默认关闭)。
+optSiteGroup = document.getElementById('optSiteGroup');
+siteSplitRow = document.getElementById('siteSplitRow');
+siteSplitList = document.getElementById('siteSplitList');
+siteSplitInput = document.getElementById('siteSplitInput');
+loadSiteGroupSwitch();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !optSiteGroup) return;
+  if ('siteSplitDomains' in changes) {
+    syncSiteSplitSection(optSiteGroup.checked === true, normalizeSplitList(changes.siteSplitDomains.newValue));
+  }
+});
+optSiteGroup.addEventListener('change', async () => {
+  const enabled = optSiteGroup.checked;
+  const resp = await chrome.runtime.sendMessage({
+    type: 'set-site-group-enabled',
+    enabled,
+  }).catch(() => null);
+  let domains = [];
+  if (resp?.ok) {
+    domains = normalizeSplitList(resp.splitDomains);
+  } else {
+    await chrome.storage.local.set({ siteGroupEnabled: enabled }).catch(() => {});
+    const stored = await chrome.storage.local.get(['siteSplitDomains', 'groupRules']).catch(() => ({}));
+    if (stored && 'siteSplitDomains' in stored) {
+      domains = normalizeSplitList(stored.siteSplitDomains);
+    } else if (enabled) {
+      domains = inferSplitDomainsFromRules(stored?.groupRules || {});
+      await chrome.storage.local.set({ siteSplitDomains: domains }).catch(() => {});
+    }
+  }
+  syncSiteSplitSection(enabled, domains);
+  showToast(enabled
+    ? '按网站自动分组已开启（同站 ≥2 个自动成组）'
+    : '按网站自动分组已关闭');
+  await actions.refreshData({ forceFresh: true });
+  actions.render();
+});
+if (siteSplitInput) {
+  let invalidAnimTimer = null;
+  siteSplitInput.addEventListener('animationend', (e) => {
+    if (e.animationName === 'invalid-flash') {
+      clearTimeout(invalidAnimTimer);
+      siteSplitInput.classList.remove('invalid-flash');
+    }
+  });
+  const commitSplitInput = async ({ fromBlur = false } = {}) => {
+    const raw = siteSplitInput.value.trim();
+    if (!raw) return;
+    clearTimeout(invalidAnimTimer);
+    siteSplitInput.classList.remove('invalid-flash');
+    const domain = normalizeSplitDomain(raw);
+    if (!domain) {
+      void siteSplitInput.offsetWidth;
+      siteSplitInput.classList.add('invalid-flash');
+      invalidAnimTimer = setTimeout(() => siteSplitInput.classList.remove('invalid-flash'), 1400);
+      showToast('请输入有效的根域名（如 sankuai.com）');
+      if (!fromBlur) siteSplitInput.focus();
+      return;
+    }
+    const stored = await chrome.storage.local.get('siteSplitDomains').catch(() => ({}));
+    const current = normalizeSplitList(stored?.siteSplitDomains);
+    if (current.includes(domain)) {
+      siteSplitInput.value = '';
+      const existingChip = [...(siteSplitList?.querySelectorAll('.host-chip') || [])]
+        .find(c => c.dataset.domain === domain);
+      if (existingChip) {
+        existingChip.classList.remove('dup-flash');
+        void existingChip.offsetWidth;
+        existingChip.classList.add('dup-flash');
+        setTimeout(() => existingChip.classList.remove('dup-flash'), 1300);
+      }
+      showToast(`${domain} 已在拆分列表中`);
+      return;
+    }
+    siteSplitInput.value = '';
+    await updateSiteSplitDomains([...current, domain], { toast: `已按子域拆分 ${domain}` });
+  };
+  siteSplitInput.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitSplitInput({ fromBlur: false });
+    } else if (e.key === 'Escape') {
+      siteSplitInput.value = '';
+      siteSplitInput.blur();
+    }
+  });
+  siteSplitInput.addEventListener('blur', () => {
+    commitSplitInput({ fromBlur: true });
+  });
+}
 // Others 兜底开关: 未命中规则的散标签是否归入 Others 组。
 // 关闭时"未分组保持散着"——规则只管命中的域名,清空规则 + 关兜底
 // 即完全不做任何归组。存量迁移(开→收散标签 / 关→解散 Others 组)
@@ -687,5 +888,18 @@ document.getElementById('shortcutLink').addEventListener('click', (e) => {
 document.getElementById('cleanBtn').addEventListener('click', () => {
   actions.focusInput();
   actions.cleanStale();
+});
+
+syncViewToggleSwitches();
+document.querySelectorAll('[data-view-toggle]').forEach(el => {
+  el.addEventListener('change', () => {
+    const ok = setViewVisible(el.dataset.viewToggle, el.checked);
+    if (!ok) {
+      el.checked = true;
+      showToast('至少保留一个视图');
+      return;
+    }
+    syncViewToggleSwitches();
+  });
 });
 }
