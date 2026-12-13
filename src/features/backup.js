@@ -256,37 +256,21 @@ export function closeBackupRestore() {
   restoreLayer = null;
 }
 
-const BTN_BASE = 'padding:5px 14px;border-radius:6px;cursor:pointer;font-size:11.5px;';
-const BTN_GHOST = BTN_BASE + 'border:1px solid var(--hairline);background:var(--surface);color:var(--text);';
-
 // 面板内恢复弹层: 拖放 + 粘贴一体。视觉语言对齐 rules.js 的「导入规则 JSON」(同一套
 // 遮罩 + 居中卡片), 用户不用学第二种弹层。
 function openRestoreModal() {
   if (restoreLayer) return;
 
   const layer = document.createElement('div');
-  layer.className = 'backup-restore-layer';
-  layer.style.cssText = 'position:fixed;inset:0;z-index:999;background:rgba(0,0,0,.35);'
-    + 'display:flex;align-items:center;justify-content:center';
+  layer.className = 'backup-restore-layer tgs-modal-layer';
   const box = document.createElement('div');
-  box.style.cssText = 'width:min(420px,92vw);background:var(--surface);'
-    + 'border:1px solid var(--hairline);border-radius:12px;padding:14px;'
-    + 'box-shadow:0 12px 40px rgba(0,0,0,.25);font-size:12px';
+  box.className = 'tgs-modal-card';
   box.innerHTML = `
-    <div style="font-weight:600;margin-bottom:6px">从备份恢复</div>
-    <div style="color:var(--text-3);margin-bottom:8px;line-height:1.5">
-      把之前导出的 <code>tab_group_rule_bak.json</code> 拖到这里，或直接粘贴 JSON 内容。
-      恢复会<b>覆盖</b>当前规则与外观偏好。
-    </div>
-    <textarea class="backup-restore-area" placeholder="在此拖入备份文件，或粘贴 JSON…"
-      style="width:100%;height:180px;box-sizing:border-box;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.5;padding:8px;border:1px solid var(--hairline);border-radius:8px;background:var(--bg);color:var(--text);resize:vertical;outline:none;transition:border-color .12s"></textarea>
-    <div class="backup-restore-error" style="color:var(--danger,#e0457b);font-size:11px;margin-top:6px;min-height:14px"></div>
-    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
-      <button class="backup-pick-file" style="${BTN_GHOST}">选择文件…</button>
-      <span style="flex:1"></span>
-      <button class="backup-cancel" style="${BTN_GHOST}">取消</button>
-      <button class="backup-confirm" style="${BTN_BASE}border:none;background:var(--accent);color:#fff;font-weight:600">恢复</button>
-    </div>`;
+    <div class="tgs-modal-title">从备份恢复</div>
+    <div class="tgs-modal-desc">把之前导出的 <code>tab_group_rule_bak.json</code> 拖到这里，或直接粘贴 JSON 内容。恢复会<b>覆盖</b>当前规则与外观偏好。</div>
+    <textarea class="backup-restore-area tgs-modal-area" placeholder="在此拖入备份文件，或粘贴 JSON…"></textarea>
+    <div class="backup-restore-error tgs-modal-error"></div>
+    <div class="tgs-modal-actions"><button type="button" class="backup-pick-file tgs-btn-ghost">选择文件…</button><span class="tgs-modal-spacer"></span><button type="button" class="backup-cancel tgs-btn-ghost">取消</button><button type="button" class="backup-confirm tgs-btn-primary">恢复</button></div>`;
   layer.appendChild(box);
   document.body.appendChild(layer);
   restoreLayer = layer;
@@ -296,7 +280,7 @@ function openRestoreModal() {
   const pickBtn = box.querySelector('.backup-pick-file');
   let droppedFileName = '';
 
-  const resetDragStyle = () => { area.style.borderColor = ''; area.style.boxShadow = ''; };
+  const resetDragStyle = () => { area.classList.remove('is-dragover'); };
   const doRestore = async (text, fileName) => {
     errEl.textContent = '';
     try {
@@ -326,8 +310,7 @@ function openRestoreModal() {
   // 拖放: 只把文件内容填进 textarea(不直接恢复) —— 用户能先一眼核对再点「恢复」
   area.addEventListener('dragover', (e) => {
     e.preventDefault();
-    area.style.borderColor = 'var(--accent)';
-    area.style.boxShadow = '0 0 0 3px var(--ring)';
+    area.classList.add('is-dragover');
   });
   area.addEventListener('dragleave', resetDragStyle);
   area.addEventListener('drop', async (e) => {

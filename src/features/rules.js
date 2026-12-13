@@ -17,7 +17,7 @@ const rulesDirtyDot = document.getElementById('rulesDirtyDot');
 
 function markRulesDirty() {
   saveRulesBtn.classList.add('dirty');
-  saveRulesBtn.textContent = '保存规则 •';
+  saveRulesBtn.textContent = '保存规则';
   rulesDirtyDot.classList.add('show');
   // 编辑器所有变更路径(改名/增删域名/增删组/导入)都会经过这里,
   // 在此单点重算过滤——否则过滤态下新增的域名不会被正确压暗/高亮
@@ -279,7 +279,7 @@ function buildRuleGroup(name, hosts) {
   });
   const delBtn = document.createElement('button');
   delBtn.className = 'rule-del-btn';
-  delBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+  delBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
   delBtn.title = '删除该组规则';
   delBtn.addEventListener('click', () => {
     groupDiv.remove();
@@ -670,23 +670,15 @@ document.getElementById('importRulesBtn').addEventListener('click', () => {
   // 类名 rules-import-layer 供全局焦点兜底监听器豁免(见文件末尾),
   // 否则点击弹层内任何位置焦点都会被抢回搜索框,textarea 打不了字
   const layer = document.createElement('div');
-  layer.className = 'rules-import-layer';
-  layer.style.cssText = 'position:fixed;inset:0;z-index:999;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center';
+  layer.className = 'rules-import-layer tgs-modal-layer';
   const box = document.createElement('div');
-  box.style.cssText = 'width:min(420px,92vw);background:var(--surface);border:1px solid var(--hairline);border-radius:12px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.25);font-size:12px';
+  box.className = 'tgs-modal-card';
   box.innerHTML = `
-    <div style="font-weight:600;margin-bottom:6px">导入规则 JSON</div>
-    <div style="color:var(--text-3);margin-bottom:8px;line-height:1.5">
-      粘贴 <code>{ "组名": ["域名", …] }</code> 格式(Tabbiy 导出兼容),
-      域名写 <code>bilibili.com</code> 精确匹配该主机, 写 <code>*.bilibili.com</code> 含所有子域, 完整网址也认。
-      与当前编辑器内容<b>同名组合并域名、新组追加</b>,导入后仍需点「保存规则」。
-    </div>
-    <textarea class="import-json-area" style="width:100%;height:180px;box-sizing:border-box;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.5;padding:8px;border:1px solid var(--hairline);border-radius:8px;background:var(--bg);color:var(--text);resize:vertical;outline:none"></textarea>
-    <div class="import-json-error" style="color:var(--danger,#e0457b);font-size:11px;margin-top:6px;min-height:14px"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
-      <button class="io-cancel" style="padding:5px 14px;border:1px solid var(--hairline);background:var(--surface);color:var(--text);border-radius:6px;cursor:pointer;font-size:11.5px">取消</button>
-      <button class="io-confirm" style="padding:5px 14px;border:none;background:var(--accent);color:#fff;border-radius:6px;cursor:pointer;font-size:11.5px;font-weight:600">导入</button>
-    </div>`;
+    <div class="tgs-modal-title">导入规则 JSON</div>
+    <div class="tgs-modal-desc">粘贴 <code>{ "组名": ["域名", …] }</code> 格式（兼容 Tabbiy 导出）。域名写 <code>bilibili.com</code> 精确匹配该主机，写 <code>*.bilibili.com</code> 含所有子域，完整网址也可识别。与当前编辑器内容<b>同名组合并域名、新组追加</b>，导入后仍需点「保存规则」。</div>
+    <textarea class="import-json-area tgs-modal-area" placeholder="粘贴规则 JSON…"></textarea>
+    <div class="import-json-error tgs-modal-error"></div>
+    <div class="tgs-modal-actions"><button type="button" class="io-cancel tgs-btn-ghost">取消</button><button type="button" class="io-confirm tgs-btn-primary">导入</button></div>`;
   layer.appendChild(box);
   document.body.appendChild(layer);
   const area = box.querySelector('.import-json-area');

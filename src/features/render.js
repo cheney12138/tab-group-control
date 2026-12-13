@@ -10,7 +10,7 @@ import { buildInkBleedSvg, themeAssets } from '../core/colors.js';
 import { state, collapsed, searchCollapsed, saveCollapsed, activeCollapsed, mediaTabIds, tabItemByTabId } from '../core/store.js';
 import { MOD, DEBUG } from '../core/platform.js';
 import { search, searchValue } from './search.js';
-import { setActive, navUnits, scrollPastSticky, clearActiveUnit } from './nav.js';
+import { setActive, navUnits, scrollPastSticky, clearActiveUnit, cancelActiveGlide } from './nav.js';
 import { buildMediaControls } from './media.js';
 import { showUndo } from './undo.js';
 import { archiveGroupAction } from './settings.js';
@@ -145,6 +145,7 @@ function scheduleEntranceEnd() {
   entranceTimer = setTimeout(() => {
     entranceTimer = 0;
     document.body.classList.remove('entrance');
+    resultsEl.classList.remove('ink-in');
     if (queuedDuringEntrance) { queuedDuringEntrance = false; render(); }
   }, total);
 }
@@ -161,7 +162,7 @@ function emptyMessage() {
   if (state.activeCmd === '/b') return '书签里没有匹配项';
   if (state.activeCmd === '/h') return '历史里没找到这条记录';
   if (state.activeCmd === '/r') return '最近关闭里没有匹配项';
-  if (state.searching) return '没有匹配的标签页,试试拼音首字母?';
+  if (state.searching) return '没有匹配的标签页，试试拼音首字母？';
   return '没有打开的标签页';
 }
 
@@ -169,6 +170,7 @@ export function render() {
   renderEpoch++;
   hideTitleTooltip();
   cancelCopyBadge(); // 全量重绘扔掉节点时, 浮标的定时器要跟着走
+  cancelActiveGlide(); // 清掉未完结的选中滑行态, 防 #results 残留 cursor-gliding
   const t0 = performance.now();
   // 记住重渲染前的焦点,重建后尽量恢复
   const prevUnit = navUnits().find(u => u.classList.contains('active'));
@@ -570,7 +572,7 @@ function buildGroupHeader(group, count, isCollapsed, onClick, maxCount, scopeWin
       const archiveBtn = document.createElement('button');
       archiveBtn.className = 'btn-archive-group';
       archiveBtn.title = `归档「${group.title || '此分组'}」并关闭标签`;
-      archiveBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 L6 3 H18 L21 11 V20 C21 20.6 20.6 21 20 21 H4 C3.4 21 3 20.6 3 20 Z"/><path d="M3 11 H8.5 L9.5 14 H14.5 L15.5 11 H21"/><line x1="8.5" y1="5.5" x2="15.5" y2="5.5"/><line x1="8" y1="8" x2="16" y2="8"/></svg>';
+      archiveBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 L6 3 H18 L21 11 V20 C21 20.6 20.6 21 20 21 H4 C3.4 21 3 20.6 3 20 Z"/><path d="M3 11 H8.5 L9.5 14 H14.5 L15.5 11 H21"/><line x1="8.5" y1="5.5" x2="15.5" y2="5.5"/><line x1="8" y1="8" x2="16" y2="8"/></svg>';
       archiveBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
         await archiveGroupAction(group);
@@ -763,7 +765,7 @@ function buildTabRow(item) {
   if (sleepPrefix) {
     const off = sleepPrefix[0].length;
     const body = rawTitle.slice(off);
-    title.innerHTML = '<span class="sleep-mark" title="标签页已休眠">💤</span>'
+    title.innerHTML = '<span class="sleep-mark" title="标签页已休眠" aria-label="标签页已休眠"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="sleep-moon" d="M11.6 10.6A4.9 4.9 0 0 1 5.4 4.4a4.9 4.9 0 1 0 6.2 6.2Z"/><path class="sleep-z" d="M10.1 2.3h4.1l-4.1 4.1h4.1"/></svg></span>'
       + (body ? markText(body, item.titleHits && item.titleHits.map(i => i - off).filter(i => i >= 0)) : escapeHtml(rawTitle));
   } else {
     title.innerHTML = markText(rawTitle, item.titleHits);

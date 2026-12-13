@@ -111,6 +111,7 @@ export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
 
   if (openBtn) {
     openBtn.textContent = hasNew ? `更新到 v${state.latestVersion}` : '更新脚本…';
+    openBtn.classList.toggle('is-primary', hasNew);
   }
   if (label) {
     if (hasNew) {
@@ -225,7 +226,7 @@ export async function openUpdateModal() {
         <button type="button" class="update-modal-close" title="关闭 (Esc)" aria-label="关闭">✕</button>
       </div>
     </div>
-    <div class="update-step-label">① 复制并在扩展目录终端运行原地更新脚本</div>
+    <div class="update-step-label">1. 复制并在扩展目录终端运行原地更新脚本</div>
     <div class="update-cmd-box">
       <code class="update-cmd-code" data-cmd="manual"></code>
       <button type="button" class="update-copy-btn" data-copy="manual">复制</button>
@@ -245,7 +246,7 @@ export async function openUpdateModal() {
         <button type="button" class="update-copy-btn" data-copy="auto">复制</button>
       </div>
     </div>
-    <div class="update-step-label update-step-reload">② 脚本更新完成后，点击下方「重载扩展」立即生效</div>
+    <div class="update-step-label update-step-reload">2. 脚本更新完成后，点击下方「重载扩展」立即生效</div>
     <div class="update-modal-actions">
       <button type="button" class="update-btn-ghost update-repo-btn">GitHub 仓库</button>
       <span style="flex:1"></span>

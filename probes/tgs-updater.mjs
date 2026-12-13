@@ -137,6 +137,7 @@ await p.waitForTimeout(350);
     const opt = document.getElementById('optAutoCheckUpdate');
     return {
       hasCheckBtn: !!document.getElementById('checkUpdateBtn'),
+      curVer: chrome.runtime.getManifest().version,
       hasOpenBtn: !!document.getElementById('openUpdateBtn'),
       hasOpt: !!opt,
       optChecked: !!opt?.checked,
@@ -152,7 +153,7 @@ await p.waitForTimeout(350);
   chk('#checkUpdateBtn 存在', dom.hasCheckBtn);
   chk('#openUpdateBtn 存在', dom.hasOpenBtn);
   chk('#optAutoCheckUpdate 存在且默认勾选', dom.hasOpt && dom.optChecked);
-  chk('#updateStateLabel 存在且显示当前版本', dom.hasLabel && dom.label.includes('v1.4.0'), dom.label);
+  chk('#updateStateLabel 存在且显示当前版本', dom.hasLabel && dom.label.includes(`v${dom.curVer}`), dom.label);
   chk('初始无更新时不亮圆点', !dom.updateDotShown && !dom.funcUpdateDotShown);
   chk('不误亮 #funcBackupDot', !dom.funcBackupDotShown);
 }
@@ -172,7 +173,7 @@ console.log('\n[3] 自动检查更新开关持久化与备份导出');
 
   // 写入一条 updateState，验证导出包含 autoCheckUpdateEnabled 且不含 updateState
   await p.evaluate(() => chrome.storage.local.set({
-    updateState: { checkedAt: Date.now(), latestVersion: '1.4.0', hasUpdate: false },
+    updateState: { checkedAt: Date.now(), latestVersion: chrome.runtime.getManifest().version, hasUpdate: false },
   }));
   await p.waitForTimeout(250);
   await p.click('#backupExportBtn');
@@ -290,7 +291,7 @@ console.log('\n[5] 更新脚本弹层与交互');
 console.log('\n[6] 模拟恢复为已是最新');
 {
   await p.evaluate(() => chrome.storage.local.set({
-    updateState: { checkedAt: Date.now(), latestVersion: '1.4.0', hasUpdate: false },
+    updateState: { checkedAt: Date.now(), latestVersion: chrome.runtime.getManifest().version, hasUpdate: false },
   }));
   await p.waitForTimeout(300);
   const ui = await p.evaluate(() => ({

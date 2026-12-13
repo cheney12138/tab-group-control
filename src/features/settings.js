@@ -94,7 +94,12 @@ function openSettingsPanel() {
   loadOthersGroupSwitch();
   loadForceMotionSwitch();
   syncViewToggleSwitches();
-  renderArchivedList();
+  const activePane = document.querySelector('.settings-tab.active')?.dataset.pane;
+  if (activePane === 'archive') {
+    renderArchivedList();
+  } else {
+    requestAnimationFrame(() => renderArchivedList());
+  }
   // 每次点开设置面板都重算一次「上次导出 / 有未导出变更」——
   // 配置可能在面板关着时被自动分组 / 右键菜单改过
   refreshBackupStatus().catch(() => {});
@@ -636,7 +641,7 @@ export async function archiveGroupAction(group) {
     }
   }
 
-  showToast(`已归档「${group.title || '分组'}」(${tabsToSave.length} 个标签)，已归档进设置 ⚙️ 面板`);
+  showToast(`已归档「${group.title || '分组'}」（${tabsToSave.length} 个标签），可在设置「已归档」中重新打开`);
   await actions.refreshData({ forceFresh: true });
   actions.render();
 }

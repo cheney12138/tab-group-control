@@ -5,7 +5,7 @@ import { getChromeFaviconUrl } from '../core/format.js';
 import { MOD } from '../core/platform.js';
 import { recentlyRestoredTabs, collapsed, saveCollapsed, searchCollapsed, state } from '../core/store.js';
 import { groupOrderSnapshot, seedGroupOrder } from '../core/group-order.js';
-import { expandRows } from './row-anim.js';
+import { expandRows, reduceMotion } from './row-anim.js';
 
 let actions = null; // initUndo 注入: { refreshData, render, focusCurrentTab }
 export function initUndo(injected) { actions = injected; }
@@ -121,9 +121,9 @@ function buildUndoBannerContent(banner, ms) {
   const expander = document.createElement('button');
   expander.className = 'undo-expander';
   // 箭头方向(用户口径 2026-11-12): 收起 = 向上(↑ 展开), 展开 = 转下来向下(↓ 收起)
-  expander.innerHTML = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5l3-3 3 3"/></svg>';
+  expander.innerHTML = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5l3-3 3 3"/></svg>';
   expander.setAttribute('aria-label', '展开/收起已关闭列表');
-  expander.title = '展开列表, 可逐条单独撤销';
+  expander.title = '展开列表，可逐条单独撤销';
   const msg = document.createElement('span');
   msg.className = 'push-msg undo-msg';
   msg.textContent = count > 1 ? `已关闭 ${count} 个标签页` : `已关闭「${title}」`;
@@ -137,7 +137,7 @@ function buildUndoBannerContent(banner, ms) {
   expander.addEventListener('click', toggle);
   msg.addEventListener('click', toggle);
   msg.style.cursor = 'pointer';
-  msg.title = '展开列表, 可逐条单独撤销';
+  msg.title = '展开列表，可逐条单独撤销';
   banner.appendChild(expander);
   banner.appendChild(msg);
   banner.appendChild(btn);
@@ -160,12 +160,31 @@ function buildUndoBannerContent(banner, ms) {
 // 展开/收起列表。展开 = 条内附一个可滚动列表, 每条带独立的「撤销」;
 // expander 是箭头按钮, 展开时转 180°
 function toggleUndoList(banner, ms, expander = banner.querySelector('.undo-expander')) {
-  const existing = banner.querySelector('.undo-list');
+  const existing = banner.querySelector('.undo-list:not([data-closing])');
   if (existing) {
-    existing.remove(); // 再点 = 收起
     expander?.classList.remove('open');
+    if (reduceMotion()) {
+      existing.remove();
+      return;
+    }
+    existing.dataset.closing = '1';
+    existing.classList.remove('open');
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(fallbackTimer);
+      existing.removeEventListener('transitionend', onEnd);
+      existing.remove();
+    };
+    const onEnd = (e) => {
+      if (e.target === existing) cleanup();
+    };
+    const fallbackTimer = setTimeout(cleanup, 260);
+    existing.addEventListener('transitionend', onEnd);
     return;
   }
+  banner.querySelectorAll('.undo-list[data-closing]').forEach(el => el.remove());
   const list = document.createElement('div');
   list.className = 'undo-list';
   // 新的在上(关闭时间倒序, 与撤销直觉一致: 最近关的排最上)
@@ -197,6 +216,12 @@ function toggleUndoList(banner, ms, expander = banner.querySelector('.undo-expan
     list.appendChild(item);
   }
   banner.appendChild(list);
+  if (reduceMotion()) {
+    list.classList.add('open');
+  } else {
+    void list.offsetHeight;
+    list.classList.add('open');
+  }
   expander?.classList.add('open');
 }
 

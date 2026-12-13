@@ -5,9 +5,54 @@
 import { resultsEl } from '../core/dom.js';
 import { groupKey } from '../core/format.js';
 import { state } from '../core/store.js';
+import { reduceMotion } from './row-anim.js';
 
 let actions = null; // initNav 注入: { getFiltered, getCurrentWindowId }
 export function initNav(injected) { actions = injected; }
+
+// 上下切换选中行时的跟随滑块: 仅在运动窗口内接管显示, 落位后同一帧无缝交还给
+// .tab-item.active(静态时仍由行自身承载底色, 彻底免疫删除/折叠/缩放时的位置漂移)
+let cursorEl = null;
+let glideTimer = 0;
+let gliding = false;
+
+function ensureCursor() {
+  if (!cursorEl) {
+    cursorEl = document.createElement('div');
+    cursorEl.className = 'active-cursor';
+    cursorEl.setAttribute('aria-hidden', 'true');
+  }
+  if (cursorEl.parentNode !== resultsEl) {
+    resultsEl.appendChild(cursorEl);
+  }
+  return cursorEl;
+}
+
+function clearActiveClasses() {
+  resultsEl.querySelectorAll('.tab-item, .group-header').forEach(u => u.classList.remove('active'));
+}
+
+export function cancelActiveGlide() {
+  if (glideTimer) { clearTimeout(glideTimer); glideTimer = 0; }
+  const wasGliding = gliding || resultsEl.classList.contains('cursor-gliding');
+  gliding = false;
+  if (wasGliding) {
+    // 原子交接: 冻结行过渡 → 移除 cursor-gliding 让目标行底色立刻到位 → 强制结算 → 隐藏滑块
+    resultsEl.classList.add('cursor-handoff');
+    resultsEl.classList.remove('cursor-gliding');
+    void resultsEl.offsetWidth;
+    if (cursorEl) {
+      cursorEl.classList.remove('gliding');
+      cursorEl.style.transitionDuration = '';
+      cursorEl.style.opacity = '0';
+    }
+    resultsEl.classList.remove('cursor-handoff');
+  } else if (cursorEl) {
+    cursorEl.classList.remove('gliding');
+    cursorEl.style.transitionDuration = '';
+    cursorEl.style.opacity = '0';
+  }
+}
 
 // 根据 tabId 找到其所在分组的对象及组内第一个可见标签的 id(展开后定位用)
 export function findGroupOfTab(tabId) {
@@ -27,21 +72,104 @@ export function scrollPastSticky(el) {
   const container = resultsEl;
   const stickyH = 30; // 分组头: 8px+6px padding + 16px 内容行高
   // scrollIntoView 后二次校正: 若行顶落在吸顶组头底下,补滚 stickyH
-  const above = (el.offsetTop - container.offsetTop) - container.scrollTop;
+  // (#results 为 position:relative 时 offsetTop 已相对于容器, 无需再减 container.offsetTop)
+  const topInContainer = el.offsetParent === container
+    ? el.offsetTop
+    : (el.offsetTop - container.offsetTop);
+  const above = topInContainer - container.scrollTop;
   if (above < stickyH) {
     container.scrollTop -= (stickyH - above);
   }
 }
 
-export function setActive(idx) {
+export function moveActiveTo(nextEl, { glide = true } = {}) {
+  if (!nextEl) return;
+  const prevEl = resultsEl.querySelector('.tab-item.active, .group-header.active');
+  const canGlide = glide
+    && prevEl
+    && prevEl !== nextEl
+    && prevEl.isConnected
+    && nextEl.isConnected
+    && !reduceMotion()
+    && !document.body.classList.contains('entrance')
+    && !nextEl.classList.contains('multi-selected')
+    && !nextEl.classList.contains('closing')
+    && !nextEl.classList.contains('expanding')
+    && !resultsEl.querySelector('.closing, .expanding');
+
+  if (!canGlide) {
+    cancelActiveGlide();
+    clearActiveClasses();
+    nextEl.classList.add('active');
+    scrollPastSticky(nextEl);
+    return;
+  }
+
+  // ① 在滚动前捕获起点坐标; 若上一段滑行尚未结束(连按 ↑↓), 直接从当前中段视觉位置续接
+  const cur = ensureCursor();
+  let sx, sy, sw, sh;
+  if (gliding) {
+    const cRect = cur.getBoundingClientRect();
+    const rRect = resultsEl.getBoundingClientRect();
+    sx = cRect.left - rRect.left + resultsEl.scrollLeft;
+    sy = cRect.top - rRect.top + resultsEl.scrollTop;
+    sw = cRect.width;
+    sh = cRect.height;
+  } else {
+    sx = prevEl.offsetLeft;
+    sy = prevEl.offsetTop;
+    sw = prevEl.offsetWidth;
+    sh = prevEl.offsetHeight;
+  }
+
+  // ② 切换选中态并滚入可视区(cursor-gliding 期间抑制行过渡, 避免旧行留残影/新行双层叠影)
+  if (glideTimer) { clearTimeout(glideTimer); glideTimer = 0; }
+  resultsEl.classList.add('cursor-gliding');
+  clearActiveClasses();
+  nextEl.classList.add('active');
+  scrollPastSticky(nextEl);
+
+  // ③ 目标坐标与按距离自适应的克制时长(155~220ms)
+  const tx = nextEl.offsetLeft;
+  const ty = nextEl.offsetTop;
+  const tw = nextEl.offsetWidth;
+  const th = nextEl.offsetHeight;
+  const dist = Math.hypot(tx - sx, ty - sy);
+  if (dist < 1 && Math.abs(th - sh) < 1) {
+    cancelActiveGlide();
+    return;
+  }
+  const dur = Math.min(220, Math.max(155, Math.round(145 + dist * 0.14)));
+
+  // ④ 归起点 → 强制结算 → 写终点开滑
+  cur.classList.remove('gliding');
+  cur.style.transitionDuration = '';
+  cur.style.width = `${sw}px`;
+  cur.style.height = `${sh}px`;
+  cur.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
+  cur.style.opacity = '1';
+  void cur.offsetWidth;
+
+  gliding = true;
+  cur.style.transitionDuration = `${dur}ms`;
+  cur.classList.add('gliding');
+  cur.style.width = `${tw}px`;
+  cur.style.height = `${th}px`;
+  cur.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+
+  glideTimer = setTimeout(() => {
+    glideTimer = 0;
+    cancelActiveGlide();
+  }, dur + 24);
+}
+
+export function setActive(idx, { glide = false } = {}) {
   const rows = resultsEl.querySelectorAll('.tab-item');
   if (!rows.length) return;
-  clearActiveUnit();
   state.activeIndex = Math.max(0, Math.min(idx, rows.length - 1));
   const el = rows[state.activeIndex];
   if (el) {
-    el.classList.add('active');
-    scrollPastSticky(el);
+    moveActiveTo(el, { glide });
   }
 }
 
@@ -69,5 +197,6 @@ export function navUnits() {
   return [...resultsEl.querySelectorAll('.tab-item:not(.closing), .group-header.collapsed')];
 }
 export function clearActiveUnit() {
-  resultsEl.querySelectorAll('.tab-item, .group-header').forEach(u => u.classList.remove('active'));
+  cancelActiveGlide();
+  clearActiveClasses();
 }

@@ -6,7 +6,7 @@
 ## 必做(强制义务)
 
 - [ ] **挑主题名**(短 kebab,如 `ink`),声明 `color-scheme`(亮/亮暗双 facet——暗色变体务必做 `data-theme` 内部 media 分支,不开新主题名;固定亮色主题如 ink/sky 声明 `light` 即可)
-- [ ] **全量视觉系统 token 赋值**:`--bg --surface --fill --fill-2 --text --text-2 --text-3 --placeholder --hairline --header-line --hover --accent --accent-hi --tint --tint-2 --ring --danger --danger-solid --danger-bg --amber --seg-active --seg-shadow --header-bg --header-hover --pop-bg --shadow-pop --dot-ring --btn-2 --media-btn-bg --media-btn-shadow --push-shadow --search-bg --search-bg-focus --plate-bg --tag-*-c/--tag-*-bg(5 组) --card-shadow --card-shadow-hover`
+- [ ] **全量视觉系统 token 赋值**:`--bg --surface --fill --fill-2 --text --text-2 --text-3 --placeholder --hairline --header-line --hover --accent --accent-hi --on-accent --knob-bg --tint --tint-2 --ring --active-bg --active-shadow --multi-active-bg --danger --danger-solid --danger-bg --amber --seg-active --seg-shadow --header-bg --header-hover --pop-bg --shadow-pop --dot-ring --btn-2 --media-btn-bg --media-btn-shadow --push-shadow --search-bg --search-bg-focus --plate-bg --scrollbar --scrollbar-hover --tag-*-c/--tag-*-bg(5 组) --sleep-c --card-shadow --card-shadow-hover`
 - [ ] **5 个 accent 变体值**(变体仍须全量定义 —— 契约要求; 但按现行产品策略**只有 linear 在设置页暴露可选项**, 其余主题在 `settings.js` 的 `FIXED_ACCENT` 里锁一个设计色并隐藏整行):`[data-accent="blue|cyan|green|orange|rose"]` 下各自的 `--accent/--accent-hi`(及暗色 facet 的对应值)
 - [ ] **9 色 Chrome 组色映射**:`grey blue red yellow green pink purple cyan orange` 各配一个主题内色号,加进 `src/core/colors.js`
 - [ ] **THEME_ASSETS 加一行**:`<name>: { groupColors, ...视觉资产开关 }`,JS 侧即自动接管,不许加 `dataset.theme ===` 比较
@@ -72,19 +72,6 @@ sky 的色值全部由参考图(蓝天+白云+白线稿+重颗粒,2432×1018)逐
 - 组件层(主题块之外)写死色值 / 出现主题判断
 - 覆盖层里 `!important` 压别的覆盖(只准压基础层)
 - 向 `:root` 共享基座加视觉 token(基座只放度量)
-- 禁用公共交互层:`.tab-item.active` 的上浮效果(渐变高亮 + scale + 弹性过冲 + 投影)是全主题共享件,任何主题(含未来新增)不得在其命名空间内覆盖 `transform`/`box-shadow`/`transition` 将其关闭;主题只准通过 `--accent` 等 token 影响其配色
-- 禁用公共交互层(**两件, 同一套 feel**):
-  1. `.tab-item.active` 的上浮(渐变高亮 + scale + 弹性过冲 + 投影) —— 选中行必须在**面板出现的那一帧就已浮好**, 所以它不参与 `row-enter` 入场(入场帧动画的是 `translate` 独立属性, 压不住 `transform: scale(1.02)`; 曾用 `transform` 导致"面板都出来了选中行才慢慢浮起来", 见 popup.html 里 2026-10-08 那条病例)。
-  2. **按下回弹**: 所有可点控件按下 `scale: 0.93`(开关道轨 0.92)、松开弹回。**两条路分工, 不许混**:
-     - `:active` 只管"按住时的下沉", 取值必须**瞬时** —— 不要把 `scale` 写进任何 `transition` 列表。
-       实测依据: 快点点按(mousedown/mouseup 落在同一帧)整段逐帧采样里 **0 帧**出现过缩小, 而按住
-       不放有 39 帧; 带过渡时连一半行程都走不到, 看着就是"点按没反应"。
-     - 松开那一下由 `main.js` 的委派 click 监听挂 `.tapped`、播一次 `@keyframes tap-bounce`
-       (0.9 → 过冲 1.035 → 1, 0.26s)。**必须用动画而不是过渡**: ① 与手速无关, 快点点按也一定看得见;
-       ② CSS 级联里**过渡的优先级高于动画** —— 一旦同时也有一条 `scale` 过渡在跑, 动画的过冲会被它
-       盖掉(实测: 齿轮钮只弹到 1.005, 到不了 1.035)。
-     - 动画挂在"真正要动的那个元素"上: 普通控件是自己, 开关是它里面的 `.toggle-track`。
-     - 一律用 `scale` **独立属性**, 不用 `transform: scale()` —— 控件自己常有 transform(色块选中态
-       scale(1.06)、滑块位移), 独立属性会相乘而不互相覆盖(与选中行上浮同一个理由)。
-     - **刻意不做**的行/卡: `.tab-item`(要能被拖, 拖拽中 `:active` 会一直命中; 且行自带选中态 scale)
-       与 `.group-header`(整行缩看着像坏了)。测试里有断言盯着这两个永远不参与。
+- 禁用公共交互层(**两件, 统一精密阻尼 feel**):
+  1. `.tab-item.active` 的精密表面抬升(主题自备 `--active-bg` / `--active-shadow`；linear/sky 带内置 2px 左侧 `--accent` 锚标，ink 为纯水墨无框淡墨晕染并去左竖条，全主题均无越界 `scale` 膨胀) —— 选中行首帧即到位，入场仅做纯透明度显现；键盘 `↑`/`↓` 切换时由 `#results` 内 `.active-cursor` 跟随滑行（155–220ms `--ease-out`），落位同帧无缝交还给目标行（`reduced-motion` 下跳过）。
+  2. **精密阻尼点按反馈**: 全站统一单一阻尼曲线 `--ease-out: cubic-bezier(0.22, 1, 0.36, 1)`。`:active` 瞬时微压明度避免 1x 屏静态小数缩放细线；松开由 `main.js` 委派 click 挂 `.tapped` 播一次无过冲 `@keyframes tap-bounce`(1 → 0.97 → 1, 160ms，使用 `scale` 独立属性不与 `transform` 打架；`prefers-reduced-motion` 下跳过)。`.tab-item` 与 `.group-header` 仍不参与点按缩放。

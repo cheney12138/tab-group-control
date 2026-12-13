@@ -19,7 +19,7 @@ import { initSettings, updateSettingsBadge, isSettingsOpen, closeSettingsPanel, 
 import { initMedia, applyMediaRowState, setMediaBtnState, SVG_MUTE, SVG_UNMUTE, probeMediaTabs, probeOneTab } from './features/media.js';
 import { initUndo, isUndoAvailable, doUndo, restoreUndoBatch } from './features/undo.js';
 import { initClean, cleanStaleTabs } from './features/clean.js';
-import { initNav, setActive, focusCurrentTab, navUnits, clearActiveUnit, scrollPastSticky, findGroupOfTab } from './features/nav.js';
+import { initNav, setActive, moveActiveTo, focusCurrentTab, navUnits, clearActiveUnit, scrollPastSticky, findGroupOfTab } from './features/nav.js';
 import { initDnd, moveTabToGroupAction } from './features/dnd.js';
 import { initCloseBatch } from './features/close-batch.js';
 import { initGroupEdit, isGroupEditOpen, closeGroupEdit } from './features/group-edit.js';
@@ -29,6 +29,7 @@ import { initSearch, search, searchValue, closeOneDuplicate, resetCmd } from './
 import { hasMultiSelection, clearMultiSelection, extendMultiSelection, closeMultiSelection } from './features/multi-select.js';
 import { initBlockCaret, refreshBlockCaret } from './features/caret.js';
 import { initRender, render, closeTab, switchTo, copyTabUrl, endEntrance, collapseGroupAnimated, expandGroupAnimated } from './features/render.js';
+import { reduceMotion } from './features/row-anim.js';
 import { getEnabledViews, setView } from './features/views.js';
 
 // 性能埋点(无条件输出): 脚本开始执行的时刻。
@@ -217,7 +218,7 @@ function locateCurrentTab() {
   const idx = indexOfRow(row);
   if (idx !== -1) setActive(idx);
 
-  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
   row.classList.remove('locating');
   void row.offsetWidth; // 强制 reflow,重启动画
   row.classList.add('locating');
@@ -436,9 +437,7 @@ async function handleShortcuts(e) {
     if (el.classList.contains('group-header') && expandCollapsedGroupHeader(el)) {
       return;
     }
-    clearActiveUnit();
-    el.classList.add('active');
-    scrollPastSticky(el);
+    moveActiveTo(el, { glide: true });
     state.activeIndex = indexOfRow(el);
   } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     // → 收起 / ← 展开焦点所在的分组; 焦点在标签行上时取该行所属分组
@@ -586,12 +585,15 @@ function remapGroupKey(oldKey, newKey) {
 // 选 closest 而不是 target: 点到的常是按钮里的 svg/span; label.srow 那种整行开关则弹它的道轨。
 const TAP_TARGETS = 'button, [role="menuitem"], .accent-swatch, .ge-swatch, label.srow';
 document.addEventListener('click', (e) => {
+  if (reduceMotion()) return;
   const hit = e.target instanceof Element ? e.target.closest(TAP_TARGETS) : null;
   if (!hit || hit.disabled) return;
   const el = hit.matches('label.srow') ? hit.querySelector('.toggle-track') : hit;
   if (!el) return;
-  el.classList.remove('tapped');
-  void el.offsetWidth;                    // 强制回流: 连点两次也要能重播
+  if (el.classList.contains('tapped')) {
+    el.classList.remove('tapped');
+    void el.offsetWidth;                    // 强制回流: 连点两次也要能重播
+  }
   el.classList.add('tapped');
   el.addEventListener('animationend', () => el.classList.remove('tapped'), { once: true });
 }, true);
