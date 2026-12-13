@@ -162,34 +162,36 @@
 2. 打开 `chrome://extensions/`，开启右上角 **开发者模式**
 3. 点击 **加载已解压的扩展程序**，选择该固定目录
 4. 打开 `chrome://extensions/shortcuts` 确认快捷键（默认 `⌘E` 唤起弹窗，`⌥Q` 返回上一标签）
+5. **（推荐，仅需 1 次）安装本地助手**，解锁「弹窗内一键更新」与「备份原地追加历史不产生 `(1).json` 副本」：
+   - macOS / Linux：`cd ~/extensions/tab-group-search && ./update.sh --install-bridge`
+   - Windows (PowerShell)：`cd <扩展目录>; powershell -ExecutionPolicy Bypass -File .\update.ps1 -InstallBridge`
+   - 也可以在安装后随时在扩展 **「设置 → 功能 → 配置备份 / 版本更新」** 里一键复制自动寻址命令执行（无需自己找目录）。
 
-### 2. 一键原地更新 & 本机定时自动更新
+### 2. 弹窗内一键更新 & 命令行自动寻址更新
 
-无需每次手动去 GitHub 下载解压！仓库根目录自带跨平台原地更新脚本，自动拉取最新代码并**原地覆盖当前目录**（保留目录路径与扩展 ID，配置零丢失；`git clone` 目录干净时自动走 `git pull --ff-only`，ZIP 解压目录自动下载校验后安全覆盖）：
+- **已安装本地助手（推荐）**：有新版本时弹窗右上角设置齿轮会自动亮提示点，点开 **「设置 → 功能 → 版本更新」** 直接点 **「一键更新」** 即可自动拉取覆盖并热重载生效，还能直接在弹窗内开关每 6 小时后台静默自动更新；同时导出配置备份会直接原地追加到 `~/Downloads/tab_group_rule_bak.json`（保留最近 50 条历史版本，恢复时可任选版本回滚）。
+- **未装本地助手 / 命令行直接更新**（脚本自动扫描本机 Chrome / Edge / Arc / Brave 配置定位扩展目录，免手动找路径）：
+  - **macOS / Linux**：
+    ```bash
+    # 任意目录一键自动寻址并原地更新
+    curl -fsSL https://raw.githubusercontent.com/cheney12138/tab-group-control/main/update.sh | bash
 
-- **macOS / Linux**：
-  ```bash
-  # 在扩展目录内一键原地更新
-  ./update.sh
+    # 或在扩展目录内运行
+    ./update.sh                  # 原地更新
+    ./update.sh --install-bridge # 注册/更新本地助手（--uninstall-bridge 卸载）
+    ./update.sh --auto           # 开启每 6 小时后台定时自动更新（--unauto 取消）
+    ./update.sh --status         # 查看本地版本、自动更新与本地助手状态
+    ```
+  - **Windows (PowerShell)**：
+    ```powershell
+    # 任意目录一键自动寻址并安装本地助手
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/cheney12138/tab-group-control/main/update.ps1))) -InstallBridge
 
-  # 开启本机定时自动更新（每 6 小时后台静默检查，仅新版覆盖）
-  ./update.sh --auto
-
-  # 查看状态 / 仅检查更新 / 取消定时自动更新
-  ./update.sh --status
-  ./update.sh --check
-  ./update.sh --unauto
-  ```
-- **Windows (PowerShell)**：
-  ```powershell
-  # 在扩展目录内一键原地更新
-  powershell -ExecutionPolicy Bypass -File .\update.ps1
-
-  # 开启 / 取消定时自动更新（Windows 计划任务，每 6 小时静默检查）
-  powershell -ExecutionPolicy Bypass -File .\update.ps1 -Auto
-  powershell -ExecutionPolicy Bypass -File .\update.ps1 -Unauto
-  ```
-- **生效方式**：脚本执行完成后，直接在扩展「设置 → 功能 → 版本更新 → 更新脚本…」弹层里点 **「重载扩展」** 即可立刻生效（或在 `chrome://extensions` 点击刷新图标）。
+    # 或在扩展目录内运行
+    powershell -ExecutionPolicy Bypass -File .\update.ps1
+    powershell -ExecutionPolicy Bypass -File .\update.ps1 -Auto
+    powershell -ExecutionPolicy Bypass -File .\update.ps1 -Unauto
+    ```
 
 ---
 

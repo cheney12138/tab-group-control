@@ -6,6 +6,7 @@
 import { showToast } from '../core/dom.js';
 // markText: 与主搜索共用同一套命中高亮(<mark>,全局已有配色)
 import { markText } from '../core/pinyin.js';
+import { hasNativePermission, sendNative } from './updater.js';
 
 // ---- 自动分组规则编辑器 ----
 // 规则存 chrome.storage.local(background 同源读取,storage.onChanged 即时生效)。
@@ -725,7 +726,8 @@ document.getElementById('importRulesBtn').addEventListener('click', () => {
   });
 });
 
-document.getElementById('exportRulesBtn').addEventListener('click', () => {
+const exportRulesBtn = document.getElementById('exportRulesBtn');
+exportRulesBtn.addEventListener('click', async () => {
   const rules = collectRulesFromEditor();
   if (!Object.keys(rules).length) {
     showToast('当前没有可导出的规则');
@@ -736,12 +738,30 @@ document.getElementById('exportRulesBtn').addEventListener('click', () => {
   for (const k of Object.keys(rules).sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
     ordered[k] = rules[k];
   }
-  const blob = new Blob([JSON.stringify(ordered, null, 2) + '\n'], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'tab-group-rules.json';
-  a.click();
-  URL.revokeObjectURL(a.href);
+  exportRulesBtn.disabled = true;
+  try {
+    if (await hasNativePermission()) {
+      const res = await sendNative({ action: 'rules-append', rules: ordered }, 5000);
+      if (res?.ok === true) {
+        const target = res.path || 'tab-group-rules.json';
+        showToast(res.mode === 'appended' ? `已合并追加到 ${target}` : `已导出规则到 ${target}`);
+        return;
+      }
+      if (res?.ok === false && !res?.unavailable && res?.error) {
+        showToast('导出规则失败: ' + res.error);
+        return;
+      }
+    }
+    const blob = new Blob([JSON.stringify(ordered, null, 2) + '\n'], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'tab-group-rules.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast('已导出 tab-group-rules.json（装本地桥后可原地合并追加）');
+  } finally {
+    exportRulesBtn.disabled = false;
+  }
 });
 
 async function saveRules(opts = {}) {

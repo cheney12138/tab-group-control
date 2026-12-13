@@ -38,6 +38,7 @@
 //   backupState / autoBackupEnabled 等        备份自己的元数据(恢复时不该被旧机器覆盖)
 import { relativeTime } from '../core/format.js';
 import { showToast } from '../core/dom.js';
+import { hasNativePermission, sendNative, probeBridge, openUpdateModal } from './updater.js';
 
 const BACKUP_FILE = 'tab_group_rule_bak.json';
 const BACKUP_FORMAT = 'tgs-backup';
@@ -124,13 +125,84 @@ export async function cleanupLegacyKeys() {
   else await chrome.storage.local.remove(STATE_KEY);
 }
 
-// 一键直接导出: Blob + <a download>(与 rules.js 的「导出规则」同款)。
+function countRules(rules) {
+  const r = rules && typeof rules === 'object' ? rules : {};
+  return {
+    groups: Object.keys(r).length,
+    hosts: Object.values(r).reduce((n, list) => n + (Array.isArray(list) ? list.length : 0), 0),
+  };
+}
+
+function formatBackupTime(iso) {
+  if (!iso) return '未知时间';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '未知时间';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function parseBackupHistory(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (parsed?.format !== BACKUP_FORMAT) return [];
+  if (!Array.isArray(parsed.history) || parsed.history.length <= 1) return [];
+  const lastIdx = parsed.history.length - 1;
+  const list = [];
+  for (let i = lastIdx; i >= 0; i--) {
+    const item = parsed.history[i];
+    if (!item || typeof item !== 'object' || !item.data) continue;
+    const fallbackCounts = countRules(item.data?.local?.groupRules);
+    const groups = typeof item.counts?.groups === 'number' ? item.counts.groups : fallbackCounts.groups;
+    const hosts = typeof item.counts?.hosts === 'number' ? item.counts.hosts : fallbackCounts.hosts;
+    list.push({
+      index: i,
+      exportedAt: typeof item.exportedAt === 'string' ? item.exportedAt : '',
+      app: typeof item.app === 'string' ? item.app : '',
+      groups,
+      hosts,
+      isLatest: i === lastIdx,
+    });
+  }
+  return list.length > 1 ? list : [];
+}
+
+// 一键直接导出: 已连本机桥时优先原地追加到默认目录(零重复下载);
+// 否则静默降级为 Blob + <a download>(与 rules.js 的「导出规则」同款)。
 // 为什么不用系统"另存为"框(File System Access API): 贴图标弹窗里一弹系统保存框,
 // Chrome 会立刻销毁弹窗文档, 用户选完路径点「保存」时写入与 backupState 落库都没人执行
 // (2026-11-27 实测)。
-// 这里全程同步、零弹窗、零权限, 三种页面形态行为一致。
 export async function exportBackup() {
   const snap = await snapshot();
+  if (await hasNativePermission()) {
+    const res = await sendNative({ action: 'backup-append', snapshot: snap }, 5000);
+    if (res?.ok === true) {
+      const state = {
+        schema: STATE_SCHEMA,
+        at: Date.now(),
+        sig: fingerprint(snap.data),
+        bytes: res.bytes || JSON.stringify(snap).length,
+        groups: snap.counts.groups,
+        hosts: snap.counts.hosts,
+        name: res.file || BACKUP_FILE,
+      };
+      await chrome.storage.local.set({ [STATE_KEY]: state });
+      return {
+        ...state,
+        mode: res.mode,
+        path: res.path || BACKUP_FILE,
+        totalEntries: res.totalEntries || 1,
+        viaBridge: true,
+      };
+    }
+    if (res?.ok === false && !res?.unavailable && res?.error) {
+      throw new Error(res.error);
+    }
+  }
+
   const text = JSON.stringify(snap, null, 2) + '\n';
   const blob = new Blob([text], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -157,8 +229,8 @@ export async function exportBackup() {
   return state;
 }
 
-// 从文件恢复。返回实际写回的内容摘要, 供调用方提示。
-export async function restoreFromText(text, fileName = BACKUP_FILE) {
+// 从文件恢复(支持多版本 history[] 指定索引)。返回实际写回的内容摘要, 供调用方提示。
+export async function restoreFromText(text, fileName = BACKUP_FILE, entryIndex = -1) {
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -166,8 +238,14 @@ export async function restoreFromText(text, fileName = BACKUP_FILE) {
     throw new Error('不是合法的 JSON 文件');
   }
   if (parsed?.format !== BACKUP_FORMAT) throw new Error('不是本插件的备份文件');
-  const local = parsed.data?.local || {};
-  const prefs = parsed.data?.prefs || {};
+  const entry = (
+    typeof entryIndex === 'number'
+    && entryIndex >= 0
+    && Array.isArray(parsed.history)
+    && parsed.history[entryIndex]?.data
+  ) ? parsed.history[entryIndex] : parsed;
+  const local = entry?.data?.local || {};
+  const prefs = entry?.data?.prefs || {};
   const patch = {};
   for (const k of LOCAL_KEYS) if (k in local) patch[k] = local[k];
   if (Object.keys(patch).length) await chrome.storage.local.set(patch);
@@ -194,7 +272,7 @@ export async function restoreFromText(text, fileName = BACKUP_FILE) {
     groups: Object.keys(rules).length,
     hosts: Object.values(rules).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0),
     prefs: prefCount,
-    exportedAt: parsed.exportedAt || '',
+    exportedAt: entry?.exportedAt || parsed.exportedAt || '',
   };
 }
 
@@ -223,6 +301,19 @@ export async function refreshBackupStatus() {
   }
   dot?.classList.toggle('show', isDirty);
   tabDot?.classList.toggle('show', isDirty);
+
+  // 未连通本地助手时在备份状态行右侧挂出轻量的「开启原地追加…」引导入口，连通后自动隐藏
+  const guideBtn = document.getElementById('backupBridgeGuideBtn');
+  if (guideBtn) {
+    probeBridge()
+      .then((bridge) => {
+        guideBtn.hidden = !!bridge?.connected;
+      })
+      .catch(() => {
+        guideBtn.hidden = false;
+      });
+  }
+
   return { hasExported, isDirty, state, counts: snap.counts };
 }
 
@@ -268,23 +359,49 @@ function openRestoreModal() {
   box.innerHTML = `
     <div class="tgs-modal-title">从备份恢复</div>
     <div class="tgs-modal-desc">把之前导出的 <code>tab_group_rule_bak.json</code> 拖到这里，或直接粘贴 JSON 内容。恢复会<b>覆盖</b>当前规则与外观偏好。</div>
+    <div class="backup-ver-row" hidden><span class="backup-ver-label">恢复版本</span><select class="backup-ver-select"></select></div>
     <textarea class="backup-restore-area tgs-modal-area" placeholder="在此拖入备份文件，或粘贴 JSON…"></textarea>
     <div class="backup-restore-error tgs-modal-error"></div>
-    <div class="tgs-modal-actions"><button type="button" class="backup-pick-file tgs-btn-ghost">选择文件…</button><span class="tgs-modal-spacer"></span><button type="button" class="backup-cancel tgs-btn-ghost">取消</button><button type="button" class="backup-confirm tgs-btn-primary">恢复</button></div>`;
+    <div class="tgs-modal-actions"><button type="button" class="backup-load-default tgs-btn-ghost" hidden>读取默认备份</button><button type="button" class="backup-pick-file tgs-btn-ghost">选择文件…</button><span class="tgs-modal-spacer"></span><button type="button" class="backup-cancel tgs-btn-ghost">取消</button><button type="button" class="backup-confirm tgs-btn-primary">恢复</button></div>`;
   layer.appendChild(box);
   document.body.appendChild(layer);
   restoreLayer = layer;
 
+  const verRow = box.querySelector('.backup-ver-row');
+  const verSelect = box.querySelector('.backup-ver-select');
   const area = box.querySelector('.backup-restore-area');
   const errEl = box.querySelector('.backup-restore-error');
+  const loadDefaultBtn = box.querySelector('.backup-load-default');
   const pickBtn = box.querySelector('.backup-pick-file');
   let droppedFileName = '';
 
+  const syncHistorySelector = () => {
+    const versions = parseBackupHistory(area.value);
+    if (versions.length <= 1) {
+      verSelect.innerHTML = '';
+      verRow.hidden = true;
+      return;
+    }
+    const prevValue = verSelect.value;
+    verSelect.innerHTML = '';
+    versions.forEach((item, pos) => {
+      const opt = document.createElement('option');
+      opt.value = String(item.index);
+      const tag = item.isLatest ? '最新' : `#${pos + 1}`;
+      opt.textContent = `${tag} · ${formatBackupTime(item.exportedAt)} · ${item.groups} 组 / ${item.hosts} 域名`;
+      verSelect.appendChild(opt);
+    });
+    if (prevValue && versions.some((v) => String(v.index) === prevValue)) {
+      verSelect.value = prevValue;
+    }
+    verRow.hidden = false;
+  };
+
   const resetDragStyle = () => { area.classList.remove('is-dragover'); };
-  const doRestore = async (text, fileName) => {
+  const doRestore = async (text, fileName, entryIndex = -1) => {
     errEl.textContent = '';
     try {
-      const res = await restoreFromText(text, fileName);
+      const res = await restoreFromText(text, fileName, entryIndex);
       closeBackupRestore();
       showToast(`已恢复 ${res.groups} 组 / ${res.hosts} 域名${res.prefs ? ` 与 ${res.prefs} 项外观设置` : ''}`);
       // 面板是"开的时候读一次 storage"的结构, 恢复完必须重载才会显示新规则。
@@ -302,8 +419,13 @@ function openRestoreModal() {
   layer.addEventListener('dragover', (e) => e.preventDefault());
   layer.addEventListener('drop', (e) => e.preventDefault());
   box.querySelector('.backup-cancel').addEventListener('click', () => closeBackupRestore());
+  area.addEventListener('input', syncHistorySelector);
   area.addEventListener('keydown', (e) => {
     e.stopPropagation();   // 不触发全局快捷键
+    if (e.key === 'Escape') closeBackupRestore();
+  });
+  verSelect.addEventListener('keydown', (e) => {
+    e.stopPropagation();
     if (e.key === 'Escape') closeBackupRestore();
   });
 
@@ -322,8 +444,37 @@ function openRestoreModal() {
       area.value = await file.text();
       droppedFileName = file.name || '';
       errEl.textContent = '';
+      syncHistorySelector();
     } catch (err) {
       errEl.textContent = '读不到拖入的文件: ' + (err?.message || err);
+    }
+  });
+
+  // 本机桥已就绪(且可连通)时显示「读取默认备份」按钮(不走系统文件框, 贴图标弹窗也可安全使用)
+  hasNativePermission().then(async (granted) => {
+    if (!granted || restoreLayer !== layer) return;
+    const ping = await sendNative({ action: 'ping' }, 1500);
+    if (ping?.ok && restoreLayer === layer) loadDefaultBtn.hidden = false;
+  }).catch(() => {});
+
+  loadDefaultBtn.addEventListener('click', async () => {
+    errEl.textContent = '';
+    loadDefaultBtn.disabled = true;
+    try {
+      const res = await sendNative({ action: 'backup-read' }, 4000);
+      if (res?.ok && typeof res.content === 'string' && res.content.length > 0) {
+        area.value = res.content;
+        droppedFileName = res.file || BACKUP_FILE;
+        syncHistorySelector();
+        errEl.textContent = '';
+        showToast('已读取默认备份，可核对或切换历史版本后点恢复');
+      } else {
+        errEl.textContent = '读取默认备份失败: ' + (res?.error || '未找到默认备份文件');
+      }
+    } catch (err) {
+      errEl.textContent = '读取默认备份失败: ' + (err?.message || err);
+    } finally {
+      if (restoreLayer === layer) loadDefaultBtn.disabled = false;
     }
   });
 
@@ -341,16 +492,22 @@ function openRestoreModal() {
       errEl.textContent = '内容为空：先拖入备份文件或粘贴 JSON';
       return;
     }
-    doRestore(area.value, droppedFileName || BACKUP_FILE);
+    const entryIndex = (!verRow.hidden && verSelect.value !== '') ? Number(verSelect.value) : -1;
+    doRestore(area.value, droppedFileName || BACKUP_FILE, entryIndex);
   });
 }
 
 export function initBackup() {
   const exportBtn = document.getElementById('backupExportBtn');
   const restoreBtn = document.getElementById('backupRestoreBtn');
+  const guideBtn = document.getElementById('backupBridgeGuideBtn');
   const fileInput = document.getElementById('backupFileInput');
   const funcPane = document.getElementById('pane-func');
   if (!exportBtn || !restoreBtn || !fileInput) return;
+
+  guideBtn?.addEventListener('click', () => {
+    openUpdateModal().catch(() => {});
+  });
 
   // 先清旧版残留, 再按新口径渲染一次状态。**这里不做任何写盘/下载**。
   cleanupLegacyKeys()
@@ -363,7 +520,17 @@ export function initBackup() {
     try {
       const state = await exportBackup();
       await refreshBackupStatus();  // 黄点当场熄灭, 文案立刻变成「上次导出 刚刚」
-      showToast(`已导出 ${state.groups} 组 / ${state.hosts} 域名 → ${state.name}`);
+      if (state.viaBridge) {
+        if (state.mode === 'appended') {
+          showToast(`已追加到 ${state.path}（共 ${state.totalEntries} 条历史版本）`);
+        } else if (state.mode === 'updated-latest') {
+          showToast(`配置无变更，已刷新 ${state.path} 时间戳（共 ${state.totalEntries} 条）`);
+        } else {
+          showToast(`已写入 ${state.path}`);
+        }
+      } else {
+        showToast(`已导出 ${state.groups} 组 / ${state.hosts} 域名 → ${state.name}（点「开启原地追加…」可免生成副本）`);
+      }
     } catch (e) {
       showToast('导出失败: ' + e.message);
     } finally {

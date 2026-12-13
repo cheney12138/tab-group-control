@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tab Group Search",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "按分组搜索并切换标签页(配合 Tabbiy 等自动分组插件使用)",
   "permissions": [
     "tabs",
@@ -12,7 +12,8 @@
     "history",
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "nativeMessaging"
   ],
   "background": {
     "service_worker": "background.js"

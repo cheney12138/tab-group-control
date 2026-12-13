@@ -1,13 +1,17 @@
-// features/updater.js: 版本检查、原地更新脚本指引与一键重载扩展
+// features/updater.js: 版本检查、本机更新桥一键更新、原地更新脚本指引与重载扩展
 import { showToast } from '../core/dom.js';
 import { relativeTime } from '../core/format.js';
 import { IS_MAC } from '../core/platform.js';
 
 export const UPDATE_REPO_URL = 'https://github.com/cheney12138/tab-group-control';
 export const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/cheney12138/tab-group-control/main/manifest.json';
+export const NATIVE_HOST_NAME = 'com.cheney12138.tab_group_search.updater';
+
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const UPDATE_FETCH_TIMEOUT_MS = 5000;
-const REMOTE_UPDATE_CMD = `curl -fsSL https://raw.githubusercontent.com/cheney12138/tab-group-control/main/update.sh | bash -s -- <扩展目录>`;
+const DISK_POLL_INTERVAL_MS = 2000;
+const UNIX_UPDATE_URL = 'https://raw.githubusercontent.com/cheney12138/tab-group-control/main/update.sh';
+const WIN_UPDATE_URL = 'https://raw.githubusercontent.com/cheney12138/tab-group-control/main/update.ps1';
 
 /**
  * 逐段比较点分版本号（非法段按 0 处理）。
@@ -31,6 +35,137 @@ export function compareVersions(a, b) {
     if (da < db) return -1;
   }
   return 0;
+}
+
+/**
+ * 根据扩展 ID 生成 macOS/Linux 与 Windows 更新/建桥命令（不含目录占位符）。
+ * @param {string} [extId]
+ */
+export function buildUpdateCommands(extId) {
+  const rawId = extId === undefined ? (globalThis.chrome?.runtime?.id || '') : extId;
+  const cleanId = typeof rawId === 'string'
+    ? rawId.trim().replace(/[^a-zA-Z0-9_-]/g, '')
+    : '';
+  const unixEntry = `curl -fsSL ${UNIX_UPDATE_URL} | bash -s --`;
+  const winEntry = `& ([scriptblock]::Create((irm ${WIN_UPDATE_URL})))`;
+  const unixIdFlag = cleanId ? ` --id ${cleanId}` : '';
+  const winIdFlag = cleanId ? ` -Id ${cleanId}` : '';
+
+  return {
+    unix: {
+      bridge: `${unixEntry} --install-bridge${unixIdFlag}`,
+      remote: cleanId ? `${unixEntry} --id ${cleanId}` : `curl -fsSL ${UNIX_UPDATE_URL} | bash`,
+      auto: `${unixEntry}${unixIdFlag} --auto`,
+      uninstall: `${unixEntry} --uninstall-bridge`,
+      manual: 'bash update.sh',
+    },
+    win: {
+      bridge: `${winEntry} -InstallBridge${winIdFlag}`,
+      remote: `${winEntry}${winIdFlag}`,
+      auto: `${winEntry}${winIdFlag} -Auto`,
+      uninstall: `${winEntry} -UninstallBridge`,
+      manual: 'powershell -ExecutionPolicy Bypass -File .\\update.ps1',
+    },
+  };
+}
+
+/**
+ * 读取扩展磁盘目录上最新 manifest.json 的版本号（失败静默返回空串）。
+ * @returns {Promise<string>}
+ */
+export async function readDiskVersion() {
+  try {
+    const url = globalThis.chrome?.runtime?.getURL?.('manifest.json');
+    if (!url) return '';
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) return '';
+    const data = await res.json();
+    return typeof data?.version === 'string' ? data.version.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function hasNativePermission() {
+  try {
+    const perms = globalThis.chrome?.permissions;
+    if (perms?.contains) {
+      return !!(await perms.contains({ permissions: ['nativeMessaging'] }));
+    }
+    const manifestPerms = globalThis.chrome?.runtime?.getManifest?.()?.permissions;
+    return Array.isArray(manifestPerms) && manifestPerms.includes('nativeMessaging');
+  } catch {
+    return false;
+  }
+}
+
+export async function requestNativePermission() {
+  try {
+    const perms = globalThis.chrome?.permissions;
+    if (!perms?.request) return false;
+    return !!(await perms.request({ permissions: ['nativeMessaging'] }));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 安全发送 Native Messaging 请求，确保超时与异常下不产生 unhandled rejection 或 console.error。
+ * @param {object} payload
+ * @param {number} [timeoutMs]
+ */
+export async function sendNative(payload, timeoutMs = 4000) {
+  const fn = globalThis.chrome?.runtime?.sendNativeMessage;
+  if (typeof fn !== 'function') {
+    return { ok: false, unavailable: true, error: '当前环境不支持本机通信' };
+  }
+  let timer = null;
+  try {
+    const nativePromise = Promise.resolve(fn.call(chrome.runtime, NATIVE_HOST_NAME, payload));
+    // 防止超时先返回后底层 Promise 延迟 reject 触发 unhandledrejection
+    nativePromise.catch(() => {});
+    const timeoutPromise = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        resolve({ ok: false, error: '连接本地更新桥超时' });
+      }, timeoutMs);
+    });
+    const res = await Promise.race([nativePromise, timeoutPromise]);
+    if (!res || typeof res !== 'object') {
+      return { ok: false, error: '本地更新桥返回格式异常' };
+    }
+    return res;
+  } catch (e) {
+    const msg = String(e?.message || e || '本机通信失败');
+    const unavailable = /not found|forbidden|exited|disconnected|permission/i.test(msg);
+    return { ok: false, unavailable, error: msg };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function probeBridge() {
+  const permissionGranted = await hasNativePermission();
+  if (!permissionGranted) {
+    return { connected: false, permissionGranted: false };
+  }
+  const res = await sendNative({ action: 'ping' }, 2500);
+  if (res?.ok) {
+    return { ...res, connected: true, permissionGranted: true };
+  }
+  return {
+    connected: false,
+    permissionGranted: true,
+    error: res?.error || '',
+    unavailable: !!res?.unavailable,
+  };
+}
+
+function formatCompactPath(p) {
+  if (!p || typeof p !== 'string') return '';
+  return p
+    .replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
+    .replace(/^\/home\/[^/]+(?=\/|$)/, '~')
+    .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~');
 }
 
 async function fetchRemoteManifestUpdate() {
@@ -85,36 +220,55 @@ function formatCheckedTime(ts) {
 let lastSilentCheckAt = 0;
 
 /**
- * 读取本地缓存的更新状态并刷新设置面板 UI；
+ * 读取本地缓存的更新状态与磁盘版本号并刷新设置面板 UI；
  * 若开启自动检查且超过 24 小时（或尚未检查），静默发一次检查消息。
  */
 export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
   const dot = document.getElementById('updateDot');
   const tabDot = document.getElementById('funcUpdateDot');
+  const gearBtn = document.getElementById('settingsBtn');
   const openBtn = document.getElementById('openUpdateBtn');
   const label = document.getElementById('updateStateLabel');
 
   const curVer = chrome.runtime.getManifest().version;
-  let stored = {};
-  try {
-    stored = await chrome.storage.local.get(['updateState', 'autoCheckUpdateEnabled']);
-  } catch {
-    stored = {};
-  }
+  const [stored, diskVer] = await Promise.all([
+    chrome.storage.local.get(['updateState', 'autoCheckUpdateEnabled']).catch(() => ({})),
+    readDiskVersion(),
+  ]);
 
   const autoEnabled = stored?.autoCheckUpdateEnabled !== false;
   const state = stored?.updateState && typeof stored.updateState === 'object' ? stored.updateState : null;
+  const diskReady = !!(diskVer && compareVersions(diskVer, curVer) > 0);
   const hasNew = !!(state?.latestVersion && state?.hasUpdate && compareVersions(state.latestVersion, curVer) > 0);
+  const showDot = diskReady || hasNew;
 
-  dot?.classList.toggle('show', hasNew);
-  tabDot?.classList.toggle('show', hasNew);
+  dot?.classList.toggle('show', showDot);
+  tabDot?.classList.toggle('show', showDot);
+  if (gearBtn) {
+    gearBtn.classList.toggle('has-update', showDot);
+    const gearTitle = diskReady
+      ? `设置 · 本地已更新至 v${diskVer}，点击重载生效`
+      : (hasNew ? `设置 · 发现新版本 v${state.latestVersion}` : '设置');
+    gearBtn.title = gearTitle;
+    gearBtn.setAttribute('aria-label', gearTitle);
+  }
 
   if (openBtn) {
-    openBtn.textContent = hasNew ? `更新到 v${state.latestVersion}` : '更新脚本…';
-    openBtn.classList.toggle('is-primary', hasNew);
+    if (diskReady) {
+      openBtn.textContent = `重载到 v${diskVer}`;
+      openBtn.classList.toggle('is-primary', true);
+    } else if (hasNew) {
+      openBtn.textContent = `更新到 v${state.latestVersion}`;
+      openBtn.classList.toggle('is-primary', true);
+    } else {
+      openBtn.textContent = '一键更新…';
+      openBtn.classList.toggle('is-primary', false);
+    }
   }
   if (label) {
-    if (hasNew) {
+    if (diskReady) {
+      label.textContent = `当前 v${curVer} · 磁盘已就绪 v${diskVer}（待重载）`;
+    } else if (hasNew) {
       label.textContent = `当前 v${curVer} · 发现新版本 v${state.latestVersion}`;
     } else if (state?.checkedAt && state?.latestVersion) {
       label.textContent = `当前 v${curVer} · 已是最新${formatCheckedTime(state.checkedAt)}`;
@@ -129,19 +283,24 @@ export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
     chrome.runtime.sendMessage({ type: 'check-update', force: false }).catch(() => {});
   }
 
-  return { curVer, state, hasNew, autoEnabled };
+  return { curVer, state, hasNew, diskVer, diskReady, autoEnabled };
 }
 
 // ---------------------------------------------------------------------------
 // 面板内就地更新弹层（单例）
 // ---------------------------------------------------------------------------
 let updateLayer = null;
+let diskPollTimer = null;
 
 export function isUpdateModalOpen() {
   return !!updateLayer;
 }
 
 export function closeUpdateModal() {
+  if (diskPollTimer) {
+    clearInterval(diskPollTimer);
+    diskPollTimer = null;
+  }
   if (!updateLayer) return;
   updateLayer.remove();
   updateLayer = null;
@@ -172,36 +331,45 @@ async function copyText(text) {
   return ok;
 }
 
-const OS_COMMANDS = {
-  unix: {
-    manual: 'bash update.sh',
-    remote: REMOTE_UPDATE_CMD,
-    auto: 'bash update.sh --auto',
-    manualNote: '若不在扩展目录可先 cd <扩展目录>，或一键远程执行：',
-    autoNote: '每 6 小时后台静默检查并原地覆盖（--unauto 取消）：',
-  },
-  win: {
-    manual: 'powershell -ExecutionPolicy Bypass -File .\\update.ps1',
-    remote: '',
-    auto: 'powershell -ExecutionPolicy Bypass -File .\\update.ps1 -Auto',
-    manualNote: '在扩展目录终端中运行上述命令即可原地拉取覆盖。',
-    autoNote: '每 6 小时后台静默检查并原地覆盖（-Unauto 取消）：',
-  },
-};
+function cmdBoxHtml(kind) {
+  return `
+    <div class="update-cmd-box">
+      <code class="update-cmd-code" data-cmd="${kind}"></code>
+      <button type="button" class="update-copy-btn" data-copy="${kind}">复制</button>
+    </div>
+  `;
+}
 
 export async function openUpdateModal() {
   if (updateLayer) return;
 
   const curVer = chrome.runtime.getManifest().version;
-  let state = null;
-  try {
-    const stored = await chrome.storage.local.get('updateState');
-    state = stored?.updateState || null;
-  } catch {
-    state = null;
+  const [stored, initialDiskVer, permGranted] = await Promise.all([
+    chrome.storage.local.get('updateState').catch(() => ({})),
+    readDiskVersion(),
+    hasNativePermission(),
+  ]);
+  // 已授权本机通信时做 220ms 快速预探测，绝大多数情况首帧即直出「一键更新」态，避免先闪引导态再跳动
+  let pendingBridgePromise = null;
+  let initialBridge = { connected: false, permissionGranted: permGranted };
+  if (permGranted) {
+    pendingBridgePromise = probeBridge().catch(() => ({ connected: false, permissionGranted: true }));
+    const fastBridge = await Promise.race([
+      pendingBridgePromise,
+      new Promise((resolve) => setTimeout(() => resolve(null), 220)),
+    ]);
+    if (fastBridge) {
+      initialBridge = fastBridge;
+      pendingBridgePromise = null;
+    }
   }
+  const state = stored?.updateState || null;
   const hasNew = !!(state?.latestVersion && state?.hasUpdate && compareVersions(state.latestVersion, curVer) > 0);
-  const verBadge = hasNew ? `v${curVer} → v${state.latestVersion}` : `v${curVer}`;
+  let diskVer = initialDiskVer;
+  let diskReady = !!(diskVer && compareVersions(diskVer, curVer) > 0);
+  const targetVer = diskReady ? diskVer : (hasNew ? state.latestVersion : '');
+  const verBadge = targetVer ? `v${curVer} → v${targetVer}` : `v${curVer}`;
+  const cmds = buildUpdateCommands(chrome.runtime?.id);
 
   const layer = document.createElement('div');
   layer.className = 'update-modal-layer';
@@ -226,27 +394,12 @@ export async function openUpdateModal() {
         <button type="button" class="update-modal-close" title="关闭 (Esc)" aria-label="关闭">✕</button>
       </div>
     </div>
-    <div class="update-step-label">1. 复制并在扩展目录终端运行原地更新脚本</div>
-    <div class="update-cmd-box">
-      <code class="update-cmd-code" data-cmd="manual"></code>
-      <button type="button" class="update-copy-btn" data-copy="manual">复制</button>
+    <div class="update-disk-banner"${diskReady ? '' : ' hidden'}>
+      <span class="update-disk-text">${diskReady ? `本地文件已更新至 v${diskVer}` : ''}</span>
+      <button type="button" class="update-btn-primary update-disk-reload-btn">立即重载生效</button>
     </div>
-    <div class="update-cmd-sub" data-note="manual"></div>
-    <div class="update-cmd-box update-cmd-box-sub" data-remote-wrap>
-      <code class="update-cmd-code" data-cmd="remote"></code>
-      <button type="button" class="update-copy-btn" data-copy="remote">复制</button>
-    </div>
-    <div class="update-auto-section">
-      <div class="update-auto-head">
-        <span class="update-auto-title">开启本机自动定时更新（<code>--auto</code>）</span>
-        <span class="update-auto-sub" data-note="auto"></span>
-      </div>
-      <div class="update-cmd-box">
-        <code class="update-cmd-code" data-cmd="auto"></code>
-        <button type="button" class="update-copy-btn" data-copy="auto">复制</button>
-      </div>
-    </div>
-    <div class="update-step-label update-step-reload">2. 脚本更新完成后，点击下方「重载扩展」立即生效</div>
+    <div class="update-bridge-box"></div>
+    <div data-setup-extra></div>
     <div class="update-modal-actions">
       <button type="button" class="update-btn-ghost update-repo-btn">GitHub 仓库</button>
       <span style="flex:1"></span>
@@ -261,52 +414,240 @@ export async function openUpdateModal() {
   updateLayer = layer;
 
   let currentOs = IS_MAC ? 'unix' : 'win';
-  const manualCode = card.querySelector('[data-cmd="manual"]');
-  const remoteCode = card.querySelector('[data-cmd="remote"]');
-  const remoteWrap = card.querySelector('[data-remote-wrap]');
-  const autoCode = card.querySelector('[data-cmd="auto"]');
-  const manualNote = card.querySelector('[data-note="manual"]');
-  const autoNote = card.querySelector('[data-note="auto"]');
+  let bridgeConnected = false;
+
+  const verPill = card.querySelector('.update-ver-pill');
+  const diskBanner = card.querySelector('.update-disk-banner');
+  const diskBannerText = card.querySelector('.update-disk-text');
+  const bridgeBox = card.querySelector('.update-bridge-box');
+  const setupExtra = card.querySelector('[data-setup-extra]');
+  const reloadBtn = card.querySelector('.update-reload-btn');
   const osBtns = [...card.querySelectorAll('.update-os-tab')];
+
+  const syncReloadBtnPriority = () => {
+    const demote = bridgeConnected && !diskReady;
+    reloadBtn.classList.toggle('update-btn-primary', !demote);
+    reloadBtn.classList.toggle('update-btn-ghost', demote);
+  };
+
+  const syncDiskBanner = (nextDiskVer) => {
+    if (!nextDiskVer || compareVersions(nextDiskVer, curVer) <= 0) return;
+    diskVer = nextDiskVer;
+    diskReady = true;
+    diskBanner.hidden = false;
+    diskBannerText.textContent = `本地文件已更新至 v${nextDiskVer}`;
+    verPill.textContent = `v${curVer} → v${nextDiskVer}`;
+    syncReloadBtnPriority();
+  };
 
   const renderOs = (os) => {
     currentOs = os === 'win' ? 'win' : 'unix';
-    const spec = OS_COMMANDS[currentOs];
-    manualCode.textContent = spec.manual;
-    autoCode.textContent = spec.auto;
-    manualNote.textContent = spec.manualNote;
-    autoNote.textContent = spec.autoNote;
-    if (spec.remote) {
-      remoteWrap.hidden = false;
-      remoteCode.textContent = spec.remote;
-    } else {
-      remoteWrap.hidden = true;
-      remoteCode.textContent = '';
-    }
+    const spec = cmds[currentOs];
+    card.querySelectorAll('[data-cmd]').forEach((el) => {
+      const kind = el.dataset.cmd;
+      el.textContent = spec?.[kind] || '';
+    });
     osBtns.forEach((btn) => btn.classList.toggle('active', btn.dataset.os === currentOs));
   };
-  renderOs(currentOs);
+
+  const renderBridge = (bridge) => {
+    bridgeConnected = !!bridge?.connected;
+    if (bridgeConnected) {
+      const idleLabel = hasNew ? `一键更新到 v${state.latestVersion}` : '检查并同步最新版本';
+      bridgeBox.innerHTML = `
+        <div class="update-bridge-head">
+          <span class="update-bridge-dot ready"></span>
+          <span class="update-bridge-title">本地更新桥已连接</span>
+          <span class="update-bridge-path"></span>
+        </div>
+        <div class="update-bridge-actions">
+          <button type="button" class="update-oneclick-btn update-btn-primary">${idleLabel}</button>
+        </div>
+        <div class="update-bridge-msg" role="status"></div>
+        <label class="update-bridge-auto">
+          <input type="checkbox" class="update-auto-chk">
+          <span>每 6 小时后台静默自动更新</span>
+        </label>
+        <div class="update-bridge-perks">已解锁：弹窗内一键更新 · 导出备份原地追加历史不产生副本</div>
+        <details class="update-more-details">
+          <summary>终端命令与桥管理</summary>
+          <div class="update-more-body">
+            <div class="update-more-label">单次自动寻址更新：</div>
+            ${cmdBoxHtml('remote')}
+            <div class="update-more-label">卸载本地更新桥：</div>
+            ${cmdBoxHtml('uninstall')}
+            <div class="update-more-label">已在扩展目录时本地运行：</div>
+            ${cmdBoxHtml('manual')}
+          </div>
+        </details>
+      `;
+      setupExtra.hidden = true;
+      setupExtra.innerHTML = '';
+
+      const pathEl = bridgeBox.querySelector('.update-bridge-path');
+      const fullPath = typeof bridge.targetDir === 'string' ? bridge.targetDir : '';
+      pathEl.textContent = formatCompactPath(fullPath);
+      if (fullPath) pathEl.title = fullPath;
+
+      const oneClickBtn = bridgeBox.querySelector('.update-oneclick-btn');
+      const msgEl = bridgeBox.querySelector('.update-bridge-msg');
+      const autoChk = bridgeBox.querySelector('.update-auto-chk');
+      autoChk.checked = Boolean(bridge.autoEnabled);
+
+      oneClickBtn.addEventListener('click', async () => {
+        oneClickBtn.disabled = true;
+        oneClickBtn.textContent = '正在拉取更新…';
+        msgEl.textContent = '';
+        msgEl.className = 'update-bridge-msg';
+        const res = await sendNative({ action: 'update', force: !hasNew }, 65000);
+        if (updateLayer !== layer) return;
+        if (res?.ok && res?.updated) {
+          const nextVer = res.newVersion ? `v${res.newVersion}` : '最新版本';
+          msgEl.textContent = `已更新至 ${nextVer}，正在重载…`;
+          msgEl.className = 'update-bridge-msg is-ok';
+          setTimeout(() => {
+            try { chrome.runtime.reload(); } catch {}
+          }, 700);
+        } else if (res?.ok) {
+          msgEl.textContent = '当前已是最新版本';
+          msgEl.className = 'update-bridge-msg is-ok';
+          oneClickBtn.disabled = false;
+          oneClickBtn.textContent = idleLabel;
+        } else {
+          msgEl.textContent = res?.error || '更新失败，请稍后重试';
+          msgEl.className = 'update-bridge-msg is-error';
+          oneClickBtn.disabled = false;
+          oneClickBtn.textContent = idleLabel;
+        }
+      });
+
+      autoChk.addEventListener('change', async () => {
+        const nextEnabled = autoChk.checked;
+        autoChk.disabled = true;
+        const res = await sendNative({ action: 'set-auto', enabled: nextEnabled }, 8000);
+        if (updateLayer !== layer) return;
+        autoChk.disabled = false;
+        if (res?.ok) {
+          const finalEnabled = res.autoEnabled !== undefined ? Boolean(res.autoEnabled) : nextEnabled;
+          autoChk.checked = finalEnabled;
+          showToast(finalEnabled ? '已开启后台自动更新' : '已关闭后台自动更新');
+        } else {
+          autoChk.checked = !nextEnabled;
+          msgEl.textContent = res?.error || '设置自动更新失败';
+          msgEl.className = 'update-bridge-msg is-error';
+          showToast(res?.error || '设置自动更新失败');
+        }
+      });
+    } else {
+      bridgeBox.innerHTML = `
+        <div class="update-bridge-head">
+          <span class="update-bridge-dot"></span>
+          <span class="update-bridge-title">开启本地助手（一键更新 &amp; 原地追加备份）</span>
+          <span class="update-bridge-badge">首次仅需 1 次</span>
+        </div>
+        <div class="update-bridge-desc">自动识别扩展安装位置，任意终端运行后点「检测并连接」，即可弹窗内一键更新并支持备份原地追加不产生副本：</div>
+        ${cmdBoxHtml('bridge')}
+        <div class="update-bridge-actions">
+          <button type="button" class="update-btn-ghost update-connect-btn">检测并连接</button>
+          <span class="update-bridge-msg" role="status"></span>
+        </div>
+      `;
+      setupExtra.hidden = false;
+      setupExtra.innerHTML = `
+        <div class="update-step-label">或仅单次命令行更新（自动找目录）</div>
+        ${cmdBoxHtml('remote')}
+        <details class="update-more-details">
+          <summary>后台定时更新（--auto）与更多命令</summary>
+          <div class="update-more-body">
+            <div class="update-more-label">每 6 小时后台静默自动更新：</div>
+            ${cmdBoxHtml('auto')}
+            <div class="update-more-label">已在扩展目录时本地运行：</div>
+            ${cmdBoxHtml('manual')}
+          </div>
+        </details>
+      `;
+
+      const connectBtn = bridgeBox.querySelector('.update-connect-btn');
+      const msgEl = bridgeBox.querySelector('.update-bridge-msg');
+
+      connectBtn.addEventListener('click', async () => {
+        connectBtn.disabled = true;
+        connectBtn.textContent = '检测中…';
+        msgEl.textContent = '';
+        msgEl.className = 'update-bridge-msg';
+
+        let granted = await hasNativePermission();
+        if (!granted) {
+          granted = await requestNativePermission();
+        }
+        if (updateLayer !== layer) return;
+        if (!granted) {
+          msgEl.textContent = '未授予本机通信权限，无法连接本地桥';
+          msgEl.className = 'update-bridge-msg is-error';
+          connectBtn.disabled = false;
+          connectBtn.textContent = '检测并连接';
+          return;
+        }
+
+        const pingRes = await sendNative({ action: 'ping' }, 2500);
+        if (updateLayer !== layer) return;
+        if (pingRes?.ok) {
+          renderBridge({ ...pingRes, connected: true, permissionGranted: true });
+          const guideBtn = document.getElementById('backupBridgeGuideBtn');
+          if (guideBtn) guideBtn.hidden = true;
+          const dv = await readDiskVersion();
+          if (updateLayer !== layer) return;
+          syncDiskBanner(dv);
+          refreshUpdateStatus({ allowSilentCheck: false }).catch(() => {});
+        } else {
+          msgEl.textContent = '未检测到本地桥，请先在终端运行上方命令后再试';
+          msgEl.className = 'update-bridge-msg is-error';
+          connectBtn.disabled = false;
+          connectBtn.textContent = '检测并连接';
+        }
+      });
+    }
+
+    renderOs(currentOs);
+    syncReloadBtnPriority();
+  };
+
+  renderBridge(initialBridge);
+
+  if (pendingBridgePromise) {
+    pendingBridgePromise
+      .then((bridge) => {
+        if (updateLayer !== layer) return;
+        if (bridge?.connected) {
+          renderBridge(bridge);
+        }
+      })
+      .catch(() => {});
+  }
 
   osBtns.forEach((btn) => {
     btn.addEventListener('click', () => renderOs(btn.dataset.os));
   });
 
-  card.querySelectorAll('.update-copy-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const kind = btn.dataset.copy;
-      const text = OS_COMMANDS[currentOs]?.[kind] || '';
-      if (!text) return;
-      await copyText(text);
-      showToast('已复制更新命令');
-    });
+  card.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('.update-copy-btn');
+    if (!copyBtn) return;
+    const kind = copyBtn.dataset.copy;
+    const text = cmds[currentOs]?.[kind] || '';
+    if (!text) return;
+    await copyText(text);
+    showToast('已复制更新命令');
   });
 
+  card.querySelector('.update-disk-reload-btn').addEventListener('click', () => {
+    chrome.runtime.reload();
+  });
   card.querySelector('.update-repo-btn').addEventListener('click', () => {
     chrome.tabs.create({ url: UPDATE_REPO_URL }).catch(() => {});
   });
   card.querySelector('.update-close-btn').addEventListener('click', closeUpdateModal);
   card.querySelector('.update-modal-close').addEventListener('click', closeUpdateModal);
-  card.querySelector('.update-reload-btn').addEventListener('click', () => {
+  reloadBtn.addEventListener('click', () => {
     chrome.runtime.reload();
   });
 
@@ -320,6 +661,22 @@ export async function openUpdateModal() {
       closeUpdateModal();
     }
   });
+
+  let diskPolling = false;
+  diskPollTimer = setInterval(async () => {
+    if (updateLayer !== layer || diskPolling) return;
+    diskPolling = true;
+    try {
+      const dv = await readDiskVersion();
+      if (updateLayer !== layer) return;
+      if (dv && compareVersions(dv, curVer) > 0 && dv !== diskVer) {
+        syncDiskBanner(dv);
+        refreshUpdateStatus({ allowSilentCheck: false }).catch(() => {});
+      }
+    } finally {
+      diskPolling = false;
+    }
+  }, DISK_POLL_INTERVAL_MS);
 
   card.focus();
 }
@@ -400,5 +757,5 @@ export function initUpdater() {
     }
   });
 
-  refreshUpdateStatus({ allowSilentCheck: false }).catch(() => {});
+  refreshUpdateStatus({ allowSilentCheck: true }).catch(() => {});
 }

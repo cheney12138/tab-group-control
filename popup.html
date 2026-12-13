@@ -83,19 +83,9 @@
     label.srow:active .toggle-track { filter: brightness(0.95); }
 
     @media (prefers-color-scheme: dark) {
-      /* 深色模式图标对比度与清晰度优化: 仅作用于极简主题的深色模式, 固定亮色主题(水墨/云天)绝对不动不反色 */
-      html:not([data-theme="ink"]):not([data-theme="sky"]) .src-btn img,
-      html:not([data-theme="ink"]):not([data-theme="sky"]) .settings-btn img {
-        filter: invert(0.92) brightness(1.12);
-        opacity: 0.88;
-      }
-      html:not([data-theme="ink"]):not([data-theme="sky"]) .src-btn:hover img,
-      html:not([data-theme="ink"]):not([data-theme="sky"]) .settings-btn:hover img,
-      html:not([data-theme="ink"]):not([data-theme="sky"]) .src-btn.active img {
-        filter: invert(1) brightness(1.18);
-        opacity: 1;
-      }
-      html:not([data-theme="ink"]):not([data-theme="sky"]) .src-btn svg {
+      /* 深色模式图标对比度与清晰度优化: 仅作用于极简主题的深色模式, 固定亮色主题(水墨/云天)绝对不动 */
+      html:not([data-theme="ink"]):not([data-theme="sky"]) .src-btn svg,
+      html:not([data-theme="ink"]):not([data-theme="sky"]) .settings-btn svg {
         color: var(--text-2);
         opacity: 0.9;
       }
@@ -104,8 +94,9 @@
         color: var(--accent);
         opacity: 1;
       }
-      html:not([data-theme="ink"]):not([data-theme="sky"]) .help-card-head img {
-        filter: invert(0.9) brightness(1.1);
+      html:not([data-theme="ink"]):not([data-theme="sky"]) .settings-btn:hover svg {
+        color: var(--text);
+        opacity: 1;
       }
     }
     /* ============================================================
@@ -263,6 +254,9 @@
     html[data-theme="linear"] .update-modal-card,
     html[data-theme="linear"] .tgs-modal-card { border-color: var(--border-strong); box-shadow: var(--shadow-pop), var(--rim-light); }
     html[data-theme="linear"] .update-cmd-box { background: var(--surface-2); border-color: var(--hairline); }
+    html[data-theme="linear"] .update-bridge-box { background: var(--surface-2); border-color: var(--hairline); }
+    html[data-theme="linear"] .update-bridge-box .update-cmd-box { background: var(--surface); border-color: var(--hairline); }
+    html[data-theme="linear"] .update-disk-banner { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 26%, var(--border-strong)); }
     html[data-theme="linear"] .ctx-menu,
     html[data-theme="linear"] .ge-card,
     html[data-theme="linear"] .group-pop { border-color: var(--border-strong); }
@@ -436,24 +430,36 @@
       justify-content: center;
       transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
     }
-    .src-btn svg {
-      width: 15px;
-      height: 15px;
+    /* 三套主题专属手绘 SVG 图标族: 统一 16×16 视觉盒, 零 PNG 割裂感 */
+    .tgs-ico {
+      width: 16px;
+      height: 16px;
+      display: block;
       stroke: currentColor;
       fill: none;
-      stroke-width: 1.5;
+      stroke-width: 1.55;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    .tgs-ico .ico-ink,
+    .tgs-ico .ico-sky { display: none; }
+    html[data-theme="ink"] .tgs-ico { stroke-width: 1.5; }
+    html[data-theme="ink"] .tgs-ico .ico-linear { display: none; }
+    html[data-theme="ink"] .tgs-ico .ico-ink { display: inline; }
+    html[data-theme="sky"] .tgs-ico { stroke-width: 1.6; }
+    html[data-theme="sky"] .tgs-ico .ico-linear { display: none; }
+    html[data-theme="sky"] .tgs-ico .ico-sky { display: inline; }
+
+    .src-btn svg {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.55;
       stroke-linecap: round;
       stroke-linejoin: round;
     }
-    /* PNG 图标保留原色: 统一尺寸与透明度状态 */
-    .src-btn img {
-      width: 16px;
-      height: 16px;
-      opacity: 0.82;
-      transition: opacity var(--dur-fast) var(--ease-out);
-    }
-    .src-btn:hover img,
-    .src-btn.active img { opacity: 1; }
     .src-btn:hover { color: var(--accent); background: var(--tint); }
     .src-btn.active { color: var(--accent); background: var(--tint-2); }
     .cmd-chip {
@@ -500,32 +506,28 @@
       position: relative;
       transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
     }
-    .settings-btn.has-archive::after {
+    .settings-btn.has-archive::after,
+    .settings-btn.has-update::after {
       content: '';
       position: absolute;
-      top: 4px;
-      right: 4px;
-      width: 6px;
-      height: 6px;
+      top: 3.5px;
+      right: 3.5px;
+      width: 6.5px;
+      height: 6.5px;
       border-radius: 50%;
       background: var(--accent);
-      box-shadow: 0 0 0 1.5px var(--surface);
+      box-shadow: 0 0 0 1.5px var(--search-bg, var(--surface));
       pointer-events: none;
     }
     .settings-btn svg {
+      width: 16px;
+      height: 16px;
       stroke: currentColor;
       fill: none;
-      stroke-width: 1.5;
+      stroke-width: 1.55;
       stroke-linecap: round;
       stroke-linejoin: round;
     }
-    .settings-btn img {
-      width: 16px;
-      height: 16px;
-      opacity: 0.82;
-      transition: opacity var(--dur-fast) var(--ease-out);
-    }
-    .settings-btn:hover img { opacity: 1; }
     .settings-btn:hover { background: var(--hover); color: var(--text); }
     #helpBtn { position: relative; }
     /* 设置面板: 全屏覆盖层, 统一阻尼上滑 */
@@ -865,6 +867,23 @@
       white-space: nowrap;
       font-variant-numeric: tabular-nums;
     }
+    .svalue-link {
+      flex: none;
+      margin-left: 8px;
+      padding: 0;
+      border: none;
+      background: none;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--accent);
+      cursor: pointer;
+      white-space: nowrap;
+      opacity: 0.88;
+      transition: opacity var(--dur-fast) var(--ease-out);
+    }
+    .svalue-link[hidden] { display: none; }
+    .svalue-link:hover { opacity: 1; text-decoration: underline; text-underline-offset: 2px; }
     .sselect { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-weight: 400; }
     .sselect select {
       border: none; appearance: none; background: transparent; color: var(--text-2);
@@ -902,8 +921,7 @@
       color: var(--text);
       margin-bottom: 10px;
     }
-    .help-card-head svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-    .help-card-head img { width: 16px; height: 16px; opacity: 0.85; }
+    .help-card-head svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; color: var(--text-2); }
     .help-card .shortcut-table td { font-size: 12px; padding: 3.5px 0; }
     .help-card-sub { margin-top: 10px; font-size: 11.5px; color: var(--text-3); line-height: 1.6; text-wrap: pretty; }
     .help-card-sub a { color: var(--text-3); text-decoration: none; }
@@ -1280,6 +1298,37 @@
     .tgs-modal-area.is-dragover {
       box-shadow: 0 0 0 2px var(--ring);
     }
+    .backup-ver-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .backup-ver-row[hidden] { display: none; }
+    .backup-ver-label {
+      flex: none;
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+    .backup-ver-select {
+      flex: 1;
+      min-width: 0;
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-xs);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      outline: none;
+      cursor: pointer;
+    }
+    .backup-ver-select:focus {
+      border-color: color-mix(in srgb, var(--accent) 65%, var(--hairline));
+    }
+    .backup-load-default[hidden] { display: none; }
     .tgs-modal-error {
       color: var(--danger);
       font-size: 11.5px;
@@ -1591,7 +1640,7 @@
       border: 1px solid var(--hairline);
       border-radius: var(--r-lg);
       box-shadow: var(--shadow-pop);
-      padding: 16px;
+      padding: 14px 16px;
       color: var(--text);
       font-size: 12px;
       animation: modal-in 160ms var(--ease-out);
@@ -1601,7 +1650,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .update-modal-title-wrap {
       display: flex;
@@ -1673,12 +1722,186 @@
     }
     .update-modal-close:hover { background: var(--hover); color: var(--text); }
     .update-step-label {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       color: var(--text-2);
-      margin: 4px 0 6px;
+      margin: 10px 0 5px;
     }
-    .update-step-reload { margin-top: 12px; margin-bottom: 0; }
+    .update-disk-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      margin-bottom: 10px;
+      border-radius: var(--r-sm);
+      background: var(--tint);
+      border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--hairline));
+      font-size: 12px;
+      color: var(--text);
+    }
+    .update-disk-banner[hidden] { display: none; }
+    .update-disk-text {
+      font-weight: 600;
+      color: var(--accent);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .update-disk-reload-btn {
+      flex: none;
+      height: 24px;
+      padding: 0 10px;
+      font-size: 11px;
+    }
+    .update-bridge-box {
+      padding: 10px 12px;
+      border-radius: var(--r-md);
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+    }
+    .update-bridge-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      margin-bottom: 4px;
+    }
+    .update-bridge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex: none;
+      background: var(--text-3);
+      opacity: 0.45;
+    }
+    .update-bridge-dot.ready {
+      background: #2D9D5E;
+      opacity: 1;
+      box-shadow: 0 0 0 2px color-mix(in srgb, #2D9D5E 20%, transparent);
+    }
+    .update-bridge-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .update-bridge-badge {
+      margin-left: auto;
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 1px 6px;
+      border-radius: var(--r-xs);
+      background: var(--tint);
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .update-bridge-path {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-3);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      direction: ltr;
+    }
+    .update-bridge-desc {
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-2);
+      margin-bottom: 8px;
+    }
+    .update-bridge-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .update-oneclick-btn {
+      width: 100%;
+      height: 32px;
+      font-weight: 600;
+    }
+    .update-connect-btn {
+      flex: none;
+      height: 26px;
+      padding: 0 10px;
+      font-size: 11.5px;
+    }
+    .update-bridge-msg {
+      flex: 1;
+      min-width: 0;
+      font-size: 11px;
+      line-height: 1.4;
+      color: var(--text-2);
+    }
+    .update-bridge-actions + .update-bridge-msg {
+      margin-top: 6px;
+    }
+    .update-bridge-msg:empty { display: none; }
+    .update-bridge-msg.is-error { color: var(--danger); }
+    .update-bridge-msg.is-ok { color: #2D9D5E; font-weight: 500; }
+    .update-bridge-auto {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-subtle, var(--hairline));
+      font-size: 11.5px;
+      color: var(--text-2);
+      cursor: pointer;
+      user-select: none;
+    }
+    .update-bridge-auto input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+      flex: none;
+    }
+    .update-bridge-perks {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--text-3);
+      line-height: 1.4;
+    }
+    .update-more-details {
+      margin-top: 8px;
+    }
+    .update-more-details summary {
+      font-size: 11px;
+      color: var(--text-2);
+      opacity: 0.78;
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 0;
+    }
+    .update-more-details summary::-webkit-details-marker { display: none; }
+    .update-more-details summary::before {
+      content: '▸';
+      font-size: 10px;
+      transition: transform var(--dur-fast) var(--ease-out);
+    }
+    .update-more-details[open] summary::before { transform: rotate(90deg); }
+    .update-more-details summary:hover { opacity: 1; color: var(--text); }
+    .update-more-body {
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .update-more-label {
+      font-size: 11px;
+      color: var(--text-3);
+    }
     .update-cmd-box {
       display: flex;
       align-items: center;
@@ -1756,9 +1979,14 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      margin-top: 12px;
-      padding-top: 12px;
+      margin-top: 10px;
+      padding-top: 10px;
       border-top: 1px solid var(--hairline);
+    }
+    .update-btn-ghost:disabled,
+    .update-btn-primary:disabled {
+      opacity: 0.65;
+      cursor: wait;
     }
     .update-btn-ghost {
       height: 30px;
@@ -3110,6 +3338,8 @@
     html[data-theme="ink"] .tgs-modal-title,
     html[data-theme="ink"] .tgs-btn-ghost,
     html[data-theme="ink"] .tgs-btn-primary,
+    html[data-theme="ink"] .update-modal-card,
+    html[data-theme="ink"] .update-modal-card button,
     html[data-theme="ink"] .update-modal-title,
     html[data-theme="ink"] .update-step-label,
     html[data-theme="ink"] .update-auto-title,
@@ -3130,7 +3360,9 @@
     html[data-theme="ink"] .host-chip,
     html[data-theme="ink"] .host-add-input,
     html[data-theme="ink"] .help-card-sub a,
-    html[data-theme="ink"] .update-cmd-code {
+    html[data-theme="ink"] .update-cmd-code,
+    html[data-theme="ink"] .update-ver-pill,
+    html[data-theme="ink"] .update-bridge-path {
       font-family: var(--font-mono) !important;
     }
     html[data-theme="ink"] .tab-item .title {
@@ -3392,25 +3624,22 @@
       transform: translateX(-50%);
       background: var(--seal);
     }
-    html[data-theme="ink"] .src-btn img,
-    html[data-theme="ink"] .settings-btn img,
-    html[data-theme="ink"] .help-card-head img {
-      filter: none !important;
-      opacity: 0.78 !important;
-    }
-    html[data-theme="ink"] .src-btn:hover img,
-    html[data-theme="ink"] .settings-btn:hover img,
-    html[data-theme="ink"] .src-btn.active img {
-      opacity: 1 !important;
-    }
-    html[data-theme="ink"] .src-btn svg {
+    html[data-theme="ink"] .src-btn svg,
+    html[data-theme="ink"] .settings-btn svg,
+    html[data-theme="ink"] .help-card-head svg {
       color: var(--ink-soft) !important;
-      opacity: 0.82 !important;
+      opacity: 0.86 !important;
     }
     html[data-theme="ink"] .src-btn:hover svg,
-    html[data-theme="ink"] .src-btn.active svg {
+    html[data-theme="ink"] .src-btn.active svg,
+    html[data-theme="ink"] .settings-btn:hover svg {
       color: var(--ink) !important;
       opacity: 1 !important;
+    }
+    html[data-theme="ink"] .settings-btn.has-archive::after,
+    html[data-theme="ink"] .settings-btn.has-update::after {
+      background: var(--seal);
+      box-shadow: 0 0 0 1.5px var(--paper);
     }
     html[data-theme="ink"] .cmd-chip {
       background: color-mix(in srgb, var(--seal) 9%, transparent);
@@ -3989,6 +4218,16 @@
       border-radius: var(--r-lg);
       box-shadow: 0 10px 28px rgba(43, 38, 34, 0.13);
     }
+    html[data-theme="ink"] .backup-ver-label {
+      font-family: var(--font-serif);
+      color: var(--ink-soft);
+    }
+    html[data-theme="ink"] .backup-ver-select {
+      background: var(--paper);
+      border-color: rgba(43, 38, 34, 0.14);
+      border-radius: 2px;
+      color: var(--ink);
+    }
     html[data-theme="ink"] .update-os-tabs {
       background: rgba(43, 38, 34, 0.06);
       border-radius: 2px;
@@ -4001,6 +4240,35 @@
       background: var(--paper);
       border-color: rgba(43, 38, 34, 0.14);
       border-radius: 2px;
+    }
+    html[data-theme="ink"] .update-disk-banner {
+      background: rgba(178, 58, 46, 0.08);
+      border-color: rgba(178, 58, 46, 0.22);
+      border-radius: 3px;
+    }
+    html[data-theme="ink"] .update-bridge-box {
+      background: var(--paper);
+      border-color: rgba(43, 38, 34, 0.14);
+      border-radius: 3px;
+    }
+    html[data-theme="ink"] .update-bridge-box .update-cmd-box {
+      background: var(--paper-card);
+    }
+    html[data-theme="ink"] .update-bridge-badge,
+    html[data-theme="ink"] .update-ver-pill {
+      border-radius: 2px;
+      background: rgba(178, 58, 46, 0.09);
+      color: var(--seal);
+    }
+    html[data-theme="ink"] .update-bridge-dot.ready {
+      background: var(--c-songlv);
+      box-shadow: 0 0 0 2px rgba(92, 122, 94, 0.20);
+    }
+    html[data-theme="ink"] .update-bridge-msg.is-ok {
+      color: var(--c-songlv);
+    }
+    html[data-theme="ink"] .update-bridge-auto {
+      border-top-color: rgba(43, 38, 34, 0.10);
     }
     html[data-theme="ink"] .update-modal-actions {
       border-top-color: rgba(43, 38, 34, 0.11);
@@ -4241,6 +4509,35 @@
       border-color: rgba(31, 52, 110, 0.13);
       box-shadow: var(--shadow-pop), inset 0 1px 0 rgba(255, 255, 255, 0.72);
     }
+    html[data-theme="sky"] .update-cmd-box {
+      background: var(--sky-cloud);
+      border-color: rgba(31, 52, 110, 0.13);
+    }
+    html[data-theme="sky"] .backup-ver-select {
+      background: var(--sky-cloud);
+      border-color: rgba(31, 52, 110, 0.13);
+    }
+    html[data-theme="sky"] .update-bridge-box {
+      background: var(--sky-cloud);
+      border-color: rgba(31, 52, 110, 0.13);
+      border-radius: var(--r-md);
+    }
+    html[data-theme="sky"] .update-bridge-box .update-cmd-box {
+      background: var(--sky-cloud-hi);
+      border-color: rgba(31, 52, 110, 0.13);
+    }
+    html[data-theme="sky"] .update-disk-banner {
+      background: color-mix(in srgb, var(--accent) 11%, var(--sky-cloud));
+      border-color: color-mix(in srgb, var(--accent) 28%, rgba(31, 52, 110, 0.14));
+      border-radius: var(--r-sm);
+    }
+    html[data-theme="sky"] .update-bridge-dot.ready {
+      background: #3E8A6B;
+      box-shadow: 0 0 0 2px rgba(62, 138, 107, 0.20);
+    }
+    html[data-theme="sky"] .update-bridge-msg.is-ok {
+      color: #2F7256;
+    }
     html[data-theme="sky"] .host-chip,
     html[data-theme="sky"] .host-add-input {
       border-radius: 7px;
@@ -4261,6 +4558,11 @@
     }
     html[data-theme="sky"] .dirty-dot {
       background: var(--sky-mid);
+    }
+    html[data-theme="sky"] .settings-btn.has-archive::after,
+    html[data-theme="sky"] .settings-btn.has-update::after {
+      background: var(--sky-deep);
+      box-shadow: 0 0 0 1.5px var(--sky-cloud-hi);
     }
     html[data-theme="sky"] .accent-swatch[data-accent="blue"]   { background: #3D63BE; }
     html[data-theme="sky"] .accent-swatch[data-accent="cyan"]   { background: #3E86B5; }
@@ -4311,11 +4613,41 @@
     <button class="view-tab" data-view="current">当前窗口</button>
   </div>
   <div class="search-wrap">
-    <button id="bmBtn" class="src-btn" title="搜索书签 (/b)">
-      <img src="img/bookmarks.png" alt="书签">
+    <button id="bmBtn" class="src-btn" title="搜索书签 (/b)" aria-label="搜索书签">
+      <svg class="tgs-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <g class="ico-linear">
+          <path d="M6.5 4.25h11a1 1 0 0 1 1 1v15.25l-6.5-4.1-6.5 4.1V5.25a1 1 0 0 1 1-1Z"/>
+        </g>
+        <g class="ico-ink">
+          <path d="M7.5 3.75h9c.3 0 .5.2.5.5v16l-5-3.4-5 3.4v-16c0-.3.2-.5.5-.5Z"/>
+          <circle cx="12" cy="7.4" r="1.15" fill="currentColor" stroke="none"/>
+        </g>
+        <g class="ico-sky">
+          <path d="M6.2 6.4A2.6 2.6 0 0 1 8.8 3.8h6.4a2.6 2.6 0 0 1 2.6 2.6v13.2c0 .6-.7.95-1.18.6l-3.9-2.75a1.25 1.25 0 0 0-1.44 0l-3.9 2.75c-.48.35-1.18 0-1.18-.6V6.4Z" fill="currentColor" fill-opacity="0.14"/>
+        </g>
+      </svg>
     </button>
-    <button id="histBtn" class="src-btn" title="搜索历史 (/h)">
-      <img src="img/history.png" alt="历史">
+    <button id="histBtn" class="src-btn" title="搜索历史 (/h)" aria-label="搜索历史">
+      <svg class="tgs-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <g class="ico-linear">
+          <path d="M4.2 12a7.8 7.8 0 1 0 2.05-5.28L4.2 8.75"/>
+          <path d="M4.2 4.6v4.15h4.15"/>
+          <path d="M12 7.8v4.35l3.05 1.85"/>
+        </g>
+        <g class="ico-ink">
+          <path d="M4.3 12.1a7.7 7.7 0 1 0 2.2-5.4L4.4 8.6"/>
+          <path d="M4.3 5.0l.1 3.6 3.5-.2"/>
+          <path d="M12 4.4v1.2"/>
+          <path d="M12 7.5v4.5l2.9 1.9"/>
+          <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/>
+        </g>
+        <g class="ico-sky">
+          <circle cx="12.2" cy="12.2" r="7.4" fill="currentColor" fill-opacity="0.13" stroke="none"/>
+          <path d="M4.6 12.2a7.6 7.6 0 1 0 2.15-5.3L4.7 8.85"/>
+          <path d="M4.65 5.1v3.75h3.75"/>
+          <path d="M12.2 8.1v4.1l2.8 1.7"/>
+        </g>
+      </svg>
     </button>
     <span id="cmdChip" class="cmd-chip" style="display:none">
       <span id="cmdChipText"></span>
@@ -4324,10 +4656,38 @@
     <input id="search" type="text" placeholder="搜索标签页…" autofocus autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" name="tgs-search">
     <span id="smoothCaret" class="smooth-caret" aria-hidden="true"></span>
     <button id="locateBtn" class="src-btn" title="定位当前标签" aria-label="定位当前标签">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4.2M12 17.8V22M2 12h4.2M17.8 12H22"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+      <svg class="tgs-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <g class="ico-linear">
+          <circle cx="12" cy="12" r="5.6"/>
+          <path d="M12 2.8v3.4M12 17.8v3.4M2.8 12h3.4M17.8 12h3.4"/>
+          <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
+        </g>
+        <g class="ico-ink">
+          <circle cx="12" cy="12" r="6.1"/>
+          <path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6"/>
+          <path d="M12 9.1 14.3 12 12 14.9 9.7 12Z" fill="currentColor" stroke="none"/>
+        </g>
+        <g class="ico-sky">
+          <circle cx="12" cy="12" r="5.5" fill="currentColor" fill-opacity="0.14"/>
+          <path d="M12 3.1v2.9M12 18v2.9M3.1 12h2.9M18 12h2.9"/>
+          <circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/>
+        </g>
+      </svg>
     </button>
-    <button id="settingsBtn" class="settings-btn" title="设置">
-      <img src="img/settings.png" alt="⚙">
+    <button id="settingsBtn" class="settings-btn" title="设置" aria-label="设置">
+      <svg class="tgs-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <g class="ico-linear">
+          <circle cx="12" cy="12" r="3.1"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a1.95 1.95 0 0 1-2.76 2.76l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a1.95 1.95 0 0 1-3.9 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a1.95 1.95 0 1 1-2.76-2.76l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a1.95 1.95 0 0 1 0-3.9h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a1.95 1.95 0 1 1 2.76-2.76l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a1.95 1.95 0 0 1 3.9 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a1.95 1.95 0 1 1 2.76 2.76l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a1.95 1.95 0 0 1 0 3.9h-.09a1.65 1.65 0 0 0-1.51 1.1Z"/>
+        </g>
+        <g class="ico-ink">
+          <path d="M12.00 2.85 C14.01 2.85 14.06 5.51 15.32 6.24 C16.59 6.97 18.92 5.68 19.92 7.42 C20.93 9.17 18.65 10.54 18.65 12.00 C18.65 13.46 20.93 14.83 19.92 16.57 C18.92 18.32 16.59 17.03 15.33 17.76 C14.06 18.49 14.01 21.15 12.00 21.15 C9.99 21.15 9.94 18.49 8.68 17.76 C7.41 17.03 5.08 18.32 4.08 16.58 C3.07 14.83 5.35 13.46 5.35 12.00 C5.35 10.54 3.07 9.17 4.08 7.43 C5.08 5.68 7.41 6.97 8.67 6.24 C9.94 5.51 9.99 2.85 12.00 2.85 Z"/>
+          <rect x="9.6" y="9.6" width="4.8" height="4.8" rx="0.9"/>
+        </g>
+        <g class="ico-sky">
+          <path fill="currentColor" fill-opacity="0.14" fill-rule="evenodd" d="M12.00 2.90 C14.38 2.90 13.90 5.07 15.47 5.98 C17.05 6.89 18.69 5.39 19.88 7.45 C21.07 9.51 18.95 10.18 18.95 12.00 C18.95 13.82 21.07 14.49 19.88 16.55 C18.69 18.61 17.05 17.11 15.48 18.02 C13.90 18.93 14.38 21.10 12.00 21.10 C9.62 21.10 10.10 18.93 8.53 18.02 C6.95 17.11 5.31 18.61 4.12 16.55 C2.93 14.49 5.05 13.82 5.05 12.00 C5.05 10.18 2.93 9.51 4.12 7.45 C5.31 5.39 6.95 6.89 8.52 5.98 C10.10 5.07 9.62 2.90 12.00 2.90 Z M12 8.95a3.05 3.05 0 1 0 0 6.1 3.05 3.05 0 0 0 0-6.1Z"/>
+        </g>
+      </svg>
     </button>
     <div class="search-ink-stroke" aria-hidden="true">
       <svg viewBox="0 0 1000 20" preserveAspectRatio="none">
@@ -4439,6 +4799,7 @@
           </div>
           <div class="srow srow-backup-status">
             <span class="svalue" id="backupStateLabel">尚未导出备份</span>
+            <button id="backupBridgeGuideBtn" class="svalue-link" type="button" hidden title="安装本地助手后，导出备份直接原地追加历史版本，不再产生 (1) 副本">开启原地追加…</button>
           </div>
         </div>
         <div class="sbox" aria-label="版本更新">
@@ -4446,7 +4807,7 @@
             <span class="slabel">版本更新<span id="updateDot" class="dirty-dot update-dot" title="发现新版本"></span></span>
             <span class="backup-pos">
               <button id="checkUpdateBtn" class="rules-io-link" title="检查 GitHub 仓库是否有新版本">检查更新</button>
-              <button id="openUpdateBtn" class="rules-io-link" title="查看一键原地更新脚本命令与重载扩展">更新脚本…</button>
+              <button id="openUpdateBtn" class="rules-io-link" title="查看弹窗内一键更新与本机自动寻址命令">一键更新…</button>
             </span>
           </div>
           <label class="srow" title="开启后每天静默检查 GitHub 最新版本，有更新时在设置页亮点提醒。"><span class="slabel">自动检查更新</span><input type="checkbox" id="optAutoCheckUpdate"><span class="toggle-track"></span></label>
@@ -4455,7 +4816,7 @@
           </div>
         </div>
         <div class="help-card">
-          <div class="help-card-head"><img src="img/help.png" alt="?"> 使用帮助 · 关于插件 <span id="appVersion" class="app-ver">v—</span></div>
+          <div class="help-card-head"><svg class="tgs-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ico-linear"><circle cx="12" cy="12" r="8.4"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.7 1.1c0 1.4-2.3 1.9-2.3 3.2"/><circle cx="12" cy="16.8" r="0.95" fill="currentColor" stroke="none"/></g><g class="ico-ink"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9.7 9.6a2.4 2.4 0 0 1 4.5 1.1c0 1.3-2.2 1.8-2.2 3.1"/><circle cx="12" cy="16.7" r="1" fill="currentColor" stroke="none"/></g><g class="ico-sky"><circle cx="12" cy="12" r="8.4" fill="currentColor" fill-opacity="0.14"/><path d="M9.6 9.6a2.5 2.5 0 0 1 4.7 1.1c0 1.4-2.3 1.9-2.3 3.2"/><circle cx="12" cy="16.8" r="1" fill="currentColor" stroke="none"/></g></svg> 使用帮助 · 关于插件 <span id="appVersion" class="app-ver">v—</span></div>
           <table class="shortcut-table">
             <tbody>
               <tr><td><span class="kbd">↑</span><span class="kbd">↓</span></td><td>上下选择（跨分组）</td></tr>
