@@ -2,12 +2,12 @@
 // search() 查询解析与匹配(标签/书签/历史三源),/b /h 命令模式;
 // 输入框事件与命令胶囊、数据源按钮均在本模块注册。
 // 状态: core/store.state(allTabs/filtered/searching/activeCmd/view/...)
-import { fuzzyMatch, pinyinMatch, textToPinyin, matchField } from '../core/pinyin.js';
-import { hostOf, cleanTitle, isBadTitle, groupKey } from '../core/format.js';
-import { resultsEl, showToast, input, indexOfRow, rowByTabId } from '../core/dom.js';
+import { fuzzyMatch, matchField } from '../core/pinyin.js';
+import { hostOf, groupKey } from '../core/format.js';
+import { showToast, input, indexOfRow, rowByTabId } from '../core/dom.js';
 import { DEBUG } from '../core/platform.js';
 import { setActive, focusCurrentTab, clearActiveUnit } from './nav.js';
-import { state, searchCollapsed, collapsed, saveCollapsed, mediaTabIds } from '../core/store.js';
+import { state, searchCollapsed, mediaTabIds } from '../core/store.js';
 
 let actions = null; // initSearch 注入: { render, refreshData, focusInput, getInputValue, setInputValue }
 export function initSearch(injected) { actions = injected; }
@@ -357,7 +357,7 @@ export async function closeOneDuplicate(target) {
     await chrome.tabs.remove(victimId);
     mediaTabIds.delete(victimId); // 探测缓存同步清理,防幽灵按钮
     // 从 state.allTabs 源头移除该副本(重建后的 state.filtered 才能拿到正确状态)
-    const src = state.allTabs.find(x => x.tab.url === target.tab.url);
+    const src = state.allTabs.find(x => x.tab.id === target.tab.id);
     if (src && src.duplicates) {
       src.duplicates = src.duplicates.filter(id => id !== victimId);
     }
@@ -377,7 +377,7 @@ export async function closeOneDuplicate(target) {
     // 副本可能已在别处被关(右键批量/其他窗口), 陈旧 id 停在 duplicates 里
     // 会每次删除都报 "No tab with id" —— 从源头清掉后下次自然轮到下一份
     console.warn('关闭副本失败(副本可能已不存在):', e.message || e);
-    const src = state.allTabs.find(x => x.tab.url === target.tab.url);
+    const src = state.allTabs.find(x => x.tab.id === target.tab.id);
     if (src?.duplicates) {
       src.duplicates = src.duplicates.filter(id => id !== victimId);
       search(searchValue());

@@ -5,17 +5,13 @@
 // 守: ① 删空组后光标停在下一分组首行, 不再自己下移
 //     ② 收起期间与重绘后是同一行(无第二跳)
 //     ③ 组未删空时落点仍按「后继→前驱」原规则
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-cs-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-cs', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 // 组 a「甲」2 行 / 组 b「乙」3 行 / 组 c「丙」1 行(当前标签在丙)
 const INIT = () => {
@@ -153,6 +149,8 @@ chk('[2] 删中间行落在屏幕下一行(201, 原后继规则)', s4 === '201',
   await p3.close();
 }
 
-await ctx.close();
-console.log(`\n结果: ${pass} passed, ${fail} failed`);
+  console.log(`\n结果: ${pass} passed, ${fail} failed`);
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

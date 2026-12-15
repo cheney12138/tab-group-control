@@ -3,7 +3,7 @@
 
 // 记录刚刚从归档恢复出的新标签元数据 (解决新开 tab loading 期间 title 和
 // url 缺失导致被误判合并且标题空白的问题)。
-// 居民: main.js(loadTabs 读取修补) / features/settings.js(恢复时写入,8s 后清理)
+// 居民: main.js(loadTabs 读取修补) / features/archive.js(恢复时写入,8s 后清理)
 export const recentlyRestoredTabs = new Map(); // tabId -> { title, url, favIconUrl }
 
 // 媒体 tab 探测结果: tab.audible 是瞬时状态(暂停即 false),探测补按钮的依据。
@@ -54,6 +54,16 @@ export const searchCollapsed = new Set();
 // 当前模式生效的收起集合
 export function activeCollapsed() {
   return state.searching ? searchCollapsed : collapsed;
+}
+
+// 渲染纪元: 每次 render() 自增。「await 动画 → render()」的收尾路径必须比对纪元 ——
+// 等待期间若别人(⌘Z 撤销 / 搜索 / 切视图)已经重绘过, 迟到的 render() 会把
+// 正在展开的行砸掉, 视觉上"行闪一下消失又出现"(2026-11-12 动效审查 2.14)。
+// 纪元放在 store 共享只读活绑定: render.js 通过 bumpRenderEpoch() 推进,
+// multi-select / close-batch 直接读取 renderEpoch, 不再反向依赖 render.js。
+export let renderEpoch = 0;
+export function bumpRenderEpoch() {
+  return ++renderEpoch;
 }
 
 // 按 tabId 找 state.allTabs 条目(书签/历史虚拟条目是负 id,天然查不中)。

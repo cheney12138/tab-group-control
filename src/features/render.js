@@ -2,29 +2,23 @@
 // render() 全量重绘 + 分组头/标签行构建 + closeTab/switchTo/copyTabUrl。
 // 单向依赖: → search(刷新 filtered) / nav(光标) / settings(归档) / dnd(拖拽) /
 // media(媒体按钮) / undo(撤销) / core 各层;不依赖 main。
-import { escapeHtml, relativeTime, timeTier, displayUrl, hostOf, isBadTitle, cleanTitle, getChromeFaviconUrl, groupKey, distinguishingLabels } from '../core/format.js';
+import { escapeHtml, relativeTime, timeTier, displayUrl, hostOf, cleanTitle, getChromeFaviconUrl, groupKey, distinguishingLabels } from '../core/format.js';
 import { groupOrderKey, arrangeGroupKeys, noteGroupOrder } from '../core/group-order.js';
 import { textToPinyin, fuzzyMatch, markText, matchField } from '../core/pinyin.js';
 import { resultsEl, input, showToast, rowByTabId, indexOfRow } from '../core/dom.js';
 import { buildInkBleedSvg, themeAssets } from '../core/colors.js';
-import { state, collapsed, searchCollapsed, saveCollapsed, activeCollapsed, mediaTabIds, tabItemByTabId } from '../core/store.js';
+import { state, collapsed, searchCollapsed, saveCollapsed, activeCollapsed, mediaTabIds, tabItemByTabId, renderEpoch, bumpRenderEpoch } from '../core/store.js';
 import { MOD, DEBUG } from '../core/platform.js';
 import { search, searchValue } from './search.js';
 import { setActive, navUnits, scrollPastSticky, clearActiveUnit, cancelActiveGlide } from './nav.js';
 import { buildMediaControls } from './media.js';
 import { showUndo } from './undo.js';
-import { archiveGroupAction } from './settings.js';
+import { archiveGroupAction } from './archive.js';
 import { moveTabToGroupAction, beginTabDrag, finishTabDrag } from './dnd.js';
 import { openTabMenu, openGroupMenu, closeContextMenu } from './contextmenu.js';
-import { collapseRows, collapseHeaders, vanishingHeaders } from './row-anim.js';
+import { collapseRows, collapseHeaders, vanishingHeaders, expandRows } from './row-anim.js';
 import { syncMultiSelectionUI, toggleMultiSelection } from './multi-select.js';
-import { expandRows } from './row-anim.js';
-
-// 渲染纪元: 每次 render() 自增。「await 动画 → render()」的收尾路径必须比对纪元 ——
-// 等待期间若别人(⌘Z 撤销 / 搜索 / 切视图)已经重绘过, 迟到的 render() 会把
-// 正在展开的行砸掉, 视觉上"行闪一下消失又出现"(2026-11-12 动效审查 2.14)。
-// 纪元是被动护栏: 没人插队时永远相等, 原行为分毫不动。
-export let renderEpoch = 0;
+import { syncGroupJumpBar } from './group-jump.js';
 
 let actions = null; // initRender 注入: { refreshData, getSettings }
 export function initRender(injected) {
@@ -167,7 +161,7 @@ function emptyMessage() {
 }
 
 export function render() {
-  renderEpoch++;
+  bumpRenderEpoch();
   hideTitleTooltip();
   cancelCopyBadge(); // 全量重绘扔掉节点时, 浮标的定时器要跟着走
   cancelActiveGlide(); // 清掉未完结的选中滑行态, 防 #results 残留 cursor-gliding
@@ -200,6 +194,7 @@ export function render() {
   if (!state.filtered.length) {
     resultsEl.innerHTML = `<div class="empty">${emptyMessage()}</div>`;
     syncMultiSelectionUI(); // 列表空了, 选择集也跟着空
+    syncGroupJumpBar(null);
     scheduleEntranceEnd();
     return;
   }
@@ -248,6 +243,7 @@ export function render() {
     // ⚠️ 病例: 本路径早退曾经漏掉 scheduleEntranceEnd —— body.entrance 永远
     // 挂着, 窗口内的重渲染全被排队直到用户输入才冲掉
     syncMultiSelectionUI(); // 重绘扔掉所有行节点, 选择态类必须重贴
+    syncGroupJumpBar(null);
     scheduleEntranceEnd();
     return;
   }
@@ -285,6 +281,7 @@ export function render() {
     restoreFocus(prevTabId);
     if (DEBUG) console.log(`[TGS] render(搜索) 耗时: ${(performance.now() - t0).toFixed(1)}ms, 行数: ${state.filtered.length}`);
     syncMultiSelectionUI();
+    syncGroupJumpBar(null);
     scheduleEntranceEnd();
     return;
   }
@@ -350,7 +347,7 @@ export function render() {
   // 分区只包含 state.filtered 里实际有标签的分组: 组内最后一个标签被关掉后,
   // 该组不会出现在 sections,分组头自然消失
   const maxCount = sections.reduce((m, s) => Math.max(m, s.items.length), 0);
-  sections.forEach(section => {
+  sections.forEach((section, idx) => {
     // 组内排序: 严格按最近使用时间倒排(相对时间显示为升序: 4小时 -> 7小时 -> 9小时)
     section.items.sort((a, b) => (b.tab.lastAccessed || 0) - (a.tab.lastAccessed || 0) ||
                                   Number(!!b.tab.active) - Number(!!a.tab.active)); // 平局时活动 tab 领先
@@ -358,11 +355,13 @@ export function render() {
     // 搜索模式下强制全部展开,只有空查询浏览时才应用收起状态
     const isCollapsed = collapsed.has(key);
     const isDup = isDupGroup(section.group, section.windowId);
-    frag.appendChild(buildGroupHeader(section.group, section.items.length, isCollapsed, () => {
+    const hdr = buildGroupHeader(section.group, section.items.length, isCollapsed, () => {
       // 收起/展开带动画(见 collapseGroupAnimated): 与删除同一套行收起语言
       if (collapsed.has(key)) expandGroupAnimated(key, collapsed);
       else collapseGroupAnimated(key, collapsed).catch(err => console.error('[TGS] 分组收起异常:', err));
-    }, maxCount, section.windowId, isDup)); // 未分组分区必须带上自己的窗口, 否则会关错窗口
+    }, maxCount, section.windowId, isDup); // 未分组分区必须带上自己的窗口, 否则会关错窗口
+    hdr.dataset.sectionIndex = String(idx);
+    frag.appendChild(hdr);
 
     if (!isCollapsed) {
       section.items.forEach(item => {
@@ -404,6 +403,7 @@ export function render() {
   // 选择集对着 state.filtered 剪枝 + 重贴 .multi-selected(搜索缩小范围后
   // 不能把看不见的行留在选择里 —— 否则 ⌘⌫ 会关掉屏幕外的标签)
   syncMultiSelectionUI();
+  syncGroupJumpBar(sections);
   scheduleEntranceEnd();
 }
 
@@ -956,12 +956,20 @@ export async function closeTab(tabId) {
   const survivors = (item?.duplicates || []).filter(id => id !== tabId);
   let promotedTabId = null;
   if (item && survivors.length) {
-    try {
-      const promoted = await chrome.tabs.get(survivors[0]); // 副本中最新的一份
-      item.tab = promoted;
-      item.duplicates = survivors.filter(id => id !== promoted.id);
-      promotedTabId = promoted.id;
-    } catch (e) {
+    for (let i = 0; i < survivors.length; i++) {
+      try {
+        const promoted = await chrome.tabs.get(survivors[i]);
+        if (promoted) {
+          item.tab = promoted;
+          item.duplicates = survivors.slice(i + 1);
+          promotedTabId = promoted.id;
+          break;
+        }
+      } catch (e) {
+        // 副本已不存在, 顺延尝试下一份存活副本
+      }
+    }
+    if (!promotedTabId) {
       state.allTabs = state.allTabs.filter(x => x.tab.id !== tabId);
     }
   } else if (item) {
@@ -1038,7 +1046,11 @@ export async function closeTab(tabId) {
 export async function switchTo(tab) {
   // 书签/历史条目(id 为负): 新开标签页,而非切换已有标签
   if (tab.id < 0) {
-    await chrome.tabs.create({ url: tab.url, active: true });
+    await chrome.tabs.create({
+      url: tab.url,
+      active: true,
+      ...(state.currentWindowId ? { windowId: state.currentWindowId } : {}),
+    });
     window.close();
     return;
   }

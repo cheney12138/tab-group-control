@@ -3,17 +3,13 @@
 //     ② ⌘Z 撤销之后, 分组头的先后次序仍然与删除前一致(撤销是删除的逆动作)
 // 做法: 假 chrome API + 真实 popup 页面(未 stub 的 API 走真实扩展环境),
 //       用键盘 ⌘⌫ 删行、⌘Z 撤销, 每步读取 .group-header 文本序。
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-go-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-go', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 // 场景可参数化: 页面初始化脚本从 window.__scenario 里读(每次用例前注入)
 const INIT = () => {
@@ -192,5 +188,7 @@ chk('撤销后组序回到删除前', JSON.stringify(afterUndoC) === JSON.string
   `before=${JSON.stringify(baseC)} after=${JSON.stringify(afterUndoC)}`);
 
 console.log(`\n结果: ${pass} passed, ${fail} failed`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

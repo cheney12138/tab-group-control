@@ -7,26 +7,15 @@
 //   5. 重载后恢复仅显示 grouped，且 ink / sky / linear 主题下隐藏 tab 均为 display: none
 //   6. 重新打开「最近使用」与「当前窗口」：按规范顺序恢复显示且滑块对齐
 //   7. 导出备份 JSON 包含 tgs-enabled-views
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
+import { launchExtension } from './_lib/harness.mjs';
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
 
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-vt-${Date.now()}`, {
-  executablePath: EXE,
-  viewport: null,
-  args: [
-    '--headless=new',
-    `--disable-extensions-except=${REPO}`,
-    `--load-extension=${REPO}`,
-    '--no-first-run',
-  ],
-});
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-vt', headless: true });
+
+try {
 
 const INIT = () => {
   const now = 1730000000000;
@@ -283,5 +272,7 @@ await p.waitForTimeout(600);
 
 chk('全流程无 JS 报错', pageErrors.length === 0, pageErrors.join(' | '));
 console.log(`\n  ${pass} passed, ${fail} failed`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

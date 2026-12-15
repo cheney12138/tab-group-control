@@ -189,8 +189,10 @@
 
     # 或在扩展目录内运行
     powershell -ExecutionPolicy Bypass -File .\update.ps1
-    powershell -ExecutionPolicy Bypass -File .\update.ps1 -Auto
-    powershell -ExecutionPolicy Bypass -File .\update.ps1 -Unauto
+    powershell -ExecutionPolicy Bypass -File .\update.ps1 -Check           # 仅检查版本与 SHA
+    powershell -ExecutionPolicy Bypass -File .\update.ps1 -Status          # 查看本地版本、自动更新与本地助手状态
+    powershell -ExecutionPolicy Bypass -File .\update.ps1 -InstallBridge   # 注册/更新本地助手（-UninstallBridge 卸载）
+    powershell -ExecutionPolicy Bypass -File .\update.ps1 -Auto            # 开启每 6 小时后台定时自动更新（-Unauto 取消）
     ```
 
 ---
@@ -220,7 +222,7 @@
 - **Chrome 原生「已保存的标签组」**：扩展 API 不可见，`tabGroups` 仅覆盖当前打开的分组
 - **多音字**：取常用音（「重」按 `zhong` 收录），首字母与原文匹配兜底
 - **自动折叠**：开启后切走标签会自动收起其他分组
-- **技术栈**：原生 JavaScript (ES Modules) + DOM + CSS System Tokens（`docs/theming.md`），零构建、零框架、零运行时依赖，Manifest V3；所需权限仅 `tabs` / `tabGroups` / `sessions` / `favicon` / `bookmarks` / `history` / `storage` / `activeTab` / `scripting`（已移除 `downloads` 权限）
+- **技术栈**：原生 JavaScript (ES Modules) + DOM + CSS System Tokens（`docs/theming.md`），零构建、零框架、零运行时依赖，Manifest V3；所需权限：`tabs` / `tabGroups` / `sessions` / `favicon` / `bookmarks` / `history` / `storage` / `activeTab` / `scripting` / `nativeMessaging`（可选，用于本地助手一键更新与备份原地追加历史）/ `alarms`（MV3 Service Worker 定时保活）；已移除 `downloads` 权限
 - **开发规范**：提交信息禁止出现 AI 助手署名尾注（见 `docs/adr/0008`，钩子位于 `git-hooks/`，换机运行 `./git-hooks/install.sh`）
 
 </details>

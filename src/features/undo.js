@@ -17,6 +17,39 @@ let undoStack = []; // 最近关闭的标签快照,支持连续撤销
 // 所以这条路径必须先把快照落 session —— 见 ADR-0006 的 Consequences
 const UNDO_WINDOW_MS = 6000;
 const UNDO_SESSION_KEY = 'tgs-undo-pending';
+const IS_STANDALONE = new URLSearchParams(location.search).has('win');
+
+function safeFaviconUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const s = raw.trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'data:' || u.protocol === 'chrome-extension:') {
+      return s;
+    }
+  } catch {}
+  return '';
+}
+
+async function syncUndoBatchAfterOne(removedSnap) {
+  try {
+    const stored = await chrome.storage.session.get(UNDO_SESSION_KEY);
+    const pending = stored?.[UNDO_SESSION_KEY];
+    if (!pending?.snapshots?.length) return;
+    const removedId = removedSnap?.tab?.id;
+    const nextSnaps = pending.snapshots.filter((s) => (
+      removedId != null ? s?.tab?.id !== removedId : s !== removedSnap
+    ));
+    if (!nextSnaps.length) {
+      await clearUndoBatch();
+    } else {
+      await chrome.storage.session.set({
+        [UNDO_SESSION_KEY]: { ...pending, snapshots: nextSnaps },
+      });
+    }
+  } catch {}
+}
 
 // 批量路径入栈(cleanStaleTabs 循环里逐个入栈后统一 renderUndoBanner)
 export function pushUndo(snapshot) {
@@ -73,6 +106,7 @@ export function showUndo(snapshot) {
 // 逐条单独撤销(用户口径: 只想撤回其中指定的 tab), 也可一键全撤。
 // 跨 popup 恢复(restoreUndoBatch)时倒计时接着上一段走。
 let undoBannerEl = null;
+let undoDeadline = 0;
 
 // 渲染/更新撤销通知条 + 启动 6s 倒计时。undoStack 由调用方维护:
 // 单关路径 showUndo 已 push;批量清理(cleanStaleTabs)在循环里已 push
@@ -84,6 +118,7 @@ export function renderUndoBanner(opts = {}) {
   const ms = opts.ms || UNDO_WINDOW_MS; // 跨 popup 恢复时, 倒计时接着上一段走
   const count = undoStack.length;
   if (!count) return;
+  undoDeadline = Date.now() + ms;
   // 叠加: 条还活着就直接换内容(文案/角标/列表), 不重推动画 ——
   // 弹窗不再跳。条被 toast 顶掉/已被兑现过则重新建
   if (undoBannerEl && undoBannerEl.isConnected) {
@@ -195,11 +230,17 @@ function toggleUndoList(banner, ms, expander = banner.querySelector('.undo-expan
     item.className = 'undo-item';
     const icon = document.createElement('span');
     icon.className = 'undo-item-icon';
-    const fav = t.favIconUrl || getChromeFaviconUrl(t.url);
+    const fallbackChar = (t.title || t.url || '?').trim().charAt(0).toUpperCase() || '?';
+    const fav = safeFaviconUrl(t.favIconUrl) || safeFaviconUrl(getChromeFaviconUrl(t.url));
     if (fav) {
-      icon.style.backgroundImage = `url("${fav}")`;
+      const img = document.createElement('img');
+      img.src = fav;
+      img.alt = '';
+      img.style.cssText = 'width:100%;height:100%;display:block;object-fit:cover;';
+      img.onerror = () => { icon.textContent = fallbackChar; };
+      icon.appendChild(img);
     } else {
-      icon.textContent = (t.title || t.url || '?').trim().charAt(0).toUpperCase() || '?';
+      icon.textContent = fallbackChar;
     }
     const label = document.createElement('span');
     label.className = 'undo-item-title';
@@ -241,14 +282,16 @@ export async function doUndoOne(snap) {
     clearPushBanners();
     clearUndoBatch();
     clearTimeout(undoTimer);
-  } else if (undoBannerEl?.isConnected) {
-    // 叠加条仍在: 重建内容(角标/文案/进度条), 展开列表一并刷新
-    // 单撤不重置窗口: 整条的生命期还是最初那次 6s
-    buildUndoBannerContent(undoBannerEl, UNDO_WINDOW_MS);
-    // 剩余的快照继续留在内存栈; session 凭证是批量的, 单撤不动它
   } else {
-    // 条被顶掉了(如 toast)但栈还有货: 重建一条
-    renderUndoBanner();
+    const remainingMs = Math.max(200, undoDeadline ? undoDeadline - Date.now() : UNDO_WINDOW_MS);
+    if (undoBannerEl?.isConnected) {
+      // 叠加条仍在: 重建内容(角标/文案/进度条), 按剩余时间接续倒计时
+      buildUndoBannerContent(undoBannerEl, remainingMs);
+    } else {
+      // 条被顶掉了(如 toast)但栈还有货: 重建一条
+      renderUndoBanner({ ms: remainingMs });
+    }
+    await syncUndoBatchAfterOne(snap);
   }
   await restoreSnapshots([snap]);
 }
@@ -296,16 +339,25 @@ async function restoreSnapshots(snapshots) {
     try {
       created = await chrome.tabs.create(createProps);
     } catch {
-      // 容错兜底: 若指定 windowId/index 失败(例如原窗口已关或 index 越界), 在当前窗口创建
+      // 容错兜底: 若指定 windowId/index 失败(例如原窗口已关或 index 越界), 独立窗口模式下落回普通窗口
       try {
-        created = await chrome.tabs.create({ url: t.url, active: false });
+        const fallbackProps = { url: t.url, active: false };
+        if (IS_STANDALONE) {
+          let targetWinId = state.currentWindowId;
+          if (!targetWinId) {
+            const wins = await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => []);
+            targetWinId = (wins.find(w => w.focused) || wins[wins.length - 1])?.id ?? null;
+          }
+          if (targetWinId) fallbackProps.windowId = targetWinId;
+        }
+        created = await chrome.tabs.create(fallbackProps);
       } catch (err) {
         console.error('撤销创建标签页失败:', err);
       }
     }
 
     if (created?.id) {
-      restoredTabIds.push({ tabId: created.id, snap });
+      restoredTabIds.push({ tabId: created.id, snap, createdWindowId: created.windowId });
       newlyCreatedIds.push(created.id);
 
       // 恢复的标签带回**原始** lastAccessed —— 组内名次与组的相对时间原封不动地复原。
@@ -395,10 +447,11 @@ async function regroupRestored(restored) {
   if (!restored.length) return;
   try {
     const groups = await chrome.tabGroups.query({});
-    for (const { tabId, snap } of restored) {
+    for (const { tabId, snap, createdWindowId } of restored) {
       if (!snap.groupTitle) continue; // 原本就未分组
+      const targetWinId = createdWindowId || snap.windowId;
       let target = groups.find(g =>
-        g.windowId === snap.windowId &&
+        g.windowId === targetWinId &&
         (g.title || '') === snap.groupTitle &&
         g.color === snap.groupColor
       ) || groups.find(g =>
@@ -413,7 +466,7 @@ async function regroupRestored(restored) {
         try {
           const newGroupId = await chrome.tabs.group({
             tabIds: [tabId],
-            ...(snap.windowId ? { createProperties: { windowId: snap.windowId } } : {}),
+            ...(targetWinId ? { createProperties: { windowId: targetWinId } } : {}),
           });
           const updateProps = { title: snap.groupTitle };
           if (snap.groupColor) updateProps.color = snap.groupColor;
@@ -422,7 +475,7 @@ async function regroupRestored(restored) {
             id: newGroupId,
             title: snap.groupTitle,
             color: snap.groupColor,
-            windowId: snap.windowId,
+            windowId: targetWinId,
           });
         } catch (e) {
           console.error('重建原分组失败:', e);

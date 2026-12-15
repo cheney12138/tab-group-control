@@ -23,18 +23,9 @@
 // about:blank。4.3 最后一条断言就是锁这个的(标签数守恒)。
 //
 // 跑法: node probes/tgs-ctx-group-live.mjs   (纯 headless, 不弹桌面窗口)
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const UD = `/tmp/tgs-ctx-group-${Date.now()}`;
-const ctx = await chromium.launchPersistentContext(UD, {
-  executablePath: EXE, viewport: null,
-  args: [`--headless=new`, `--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`,
-         '--no-first-run'],
-});
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, sw, id, cleanup } = await launchExtension({ prefix: 'tgs-ctx-group', headless: true });
 const POPUP = `chrome-extension://${id}/popup.html`;
 
 let pass = 0, fail = 0;
@@ -44,6 +35,7 @@ const chk = (n, ok, extra = '') => {
 };
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
+try {
 const p = ctx.pages()[0] || await ctx.newPage();
 p.on('pageerror', e => console.log('  [popup pageerror]', e.message));
 await p.goto(POPUP); // 先落到扩展 origin, 后面才能写 localStorage
@@ -888,7 +880,7 @@ console.log('\n[Case 5] 「归档此分组」');
   console.log('  toast:', JSON.stringify(toast));
   const st = await realState();
   console.log('  归档卡:', JSON.stringify(st.archived));
-  chk('5.1 toast 报归档数量', /已归档「归档组」\(2 个标签\)/.test(toast), JSON.stringify(toast));
+  chk('5.1 toast 报归档数量', /已归档「归档组」[（(]2 个标签[）)]/.test(toast), JSON.stringify(toast));
   chk('5.1 archivedGroups 新增一张卡', st.archived.length === 1, JSON.stringify(st.archived.length));
   const card = st.archived[0] || {};
   chk('5.1 归档卡 title/color 与运行时实例一致',
@@ -972,6 +964,7 @@ console.log('\n[Case 6] 搜索态组头右键 + groupKey 聚合 / ADR-0005 关�
 
 // ---------------------------------------------------------------------------
 console.log(`\n结果: ${pass} passed, ${fail} failed`);
-try { await ctx.close(); } catch (e) { /* ignore */ }
-try { (await import('node:fs')).rmSync(UD, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

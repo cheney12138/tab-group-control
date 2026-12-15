@@ -5,18 +5,14 @@
 //     ④ Esc 取消多选, 不误触清搜索词/关窗
 //     ⑤ 单行 ⌘⌫ 语义不变
 //     ⑥ 三套主题下多选行底色都来自 --tint(主题 token), ink 的 hover 不吞选择态
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
+import { launchExtension } from './_lib/harness.mjs';
+
 const OUT = '/tmp/tgs-multiselect';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-ms-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-ms', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 const INIT = ({ theme }) => {
   localStorage.setItem('tgs-theme', theme);
@@ -255,5 +251,7 @@ for (const theme of ['linear', 'ink', 'sky']) {
 }
 
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

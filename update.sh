@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -eEuo pipefail
 
 # Tab Group Search 原地更新脚本 (macOS / Linux)
 # 保持扩展目录路径与 inode 不变，从而保留 Chrome 扩展 ID 与本地配置。
@@ -16,17 +16,38 @@ HOST_NAME="com.cheney12138.tab_group_search.updater"
 HOST_MANIFEST_FILE="${HOST_NAME}.json"
 PLIST_PATH="${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
 CRON_MARKER="# tab-group-search-auto-update"
-LOG_FILE="/tmp/tgs-updater.log"
 SHA_FILE=".tgs-update-sha"
 ENV_FILE=".tgs-updater-env"
 CLEANUP_TMP_DIR=""
+JSON_EMITTED=0
+LAST_ERR_LINE=""
+LAST_ERR_CMD=""
 
 cleanup_tmp() {
   if [[ -n "${CLEANUP_TMP_DIR:-}" && -d "$CLEANUP_TMP_DIR" ]]; then
     rm -rf "$CLEANUP_TMP_DIR"
   fi
 }
-trap cleanup_tmp EXIT
+
+on_err() {
+  LAST_ERR_LINE="${1:-}"
+  LAST_ERR_CMD="${2:-}"
+}
+
+on_exit() {
+  local rc=$?
+  cleanup_tmp
+  if [[ "$rc" -ne 0 && "${JSON_MODE:-0}" -eq 1 && "${JSON_EMITTED:-0}" -eq 0 ]]; then
+    local msg="命令执行失败 (退出码 ${rc})"
+    if [[ -n "${LAST_ERR_LINE:-}" ]]; then
+      msg="命令执行失败 (第 ${LAST_ERR_LINE} 行，退出码 ${rc}${LAST_ERR_CMD:+: ${LAST_ERR_CMD}})"
+    fi
+    printf '{"ok":false,"error":"%s"}\n' "$(json_escape "$msg")"
+  fi
+}
+
+trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
+trap on_exit EXIT
 
 ACTION="update"
 FORCE=0
@@ -37,6 +58,11 @@ EXT_ID_ARG=""
 DETECTED_EXT_ID=""
 TARGET_DIR_ARG=""
 OS_NAME="$(uname -s)"
+if [[ "$OS_NAME" == "Darwin" ]]; then
+  LOG_FILE="${HOME}/Library/Logs/tgs-updater.log"
+else
+  LOG_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/tgs-updater/updater.log"
+fi
 
 SCRIPT_PATH="${BASH_SOURCE[0]:-}"
 SCRIPT_ON_DISK=0
@@ -60,6 +86,7 @@ json_escape() {
 emit_json() {
   if [[ "$SUPPRESS_JSON_OUTPUT" -eq 0 ]]; then
     printf '%s\n' "$1"
+    JSON_EMITTED=1
   fi
 }
 
@@ -79,6 +106,7 @@ die() {
   local msg="$1"
   if [[ "$JSON_MODE" -eq 1 ]]; then
     printf '{"ok":false,"error":"%s"}\n' "$(json_escape "$msg")"
+    JSON_EMITTED=1
   else
     printf '❌ %s\n' "$msg" >&2
   fi
@@ -198,10 +226,7 @@ done
 RUNTIME_KIND=""
 RUNTIME_BIN=""
 
-select_runtime() {
-  if [[ -n "$RUNTIME_KIND" ]]; then
-    return 0
-  fi
+_select_python3() {
   local cand
   for cand in "/opt/homebrew/bin/python3" "/usr/local/bin/python3" "$(command -v python3 2>/dev/null || true)"; do
     [[ -n "$cand" && -x "$cand" ]] || continue
@@ -212,14 +237,22 @@ select_runtime() {
     RUNTIME_BIN="$cand"
     return 0
   done
+  return 1
+}
 
+_select_node() {
+  local cand
   for cand in "/opt/homebrew/bin/node" "/usr/local/bin/node" "$(command -v node 2>/dev/null || true)"; do
     [[ -n "$cand" && -x "$cand" ]] || continue
     RUNTIME_KIND="node"
     RUNTIME_BIN="$cand"
     return 0
   done
+  return 1
+}
 
+_select_perl() {
+  local cand
   for cand in "/usr/bin/perl" "$(command -v perl 2>/dev/null || true)"; do
     [[ -n "$cand" && -x "$cand" ]] || continue
     if "$cand" -MJSON::PP -e '1' >/dev/null 2>&1; then
@@ -228,8 +261,24 @@ select_runtime() {
       return 0
     fi
   done
-
   return 1
+}
+
+select_runtime() {
+  if [[ -n "$RUNTIME_KIND" ]]; then
+    return 0
+  fi
+  if [[ -n "${TGS_RUNTIME:-}" ]]; then
+    case "$TGS_RUNTIME" in
+      python3) _select_python3 ;;
+      node) _select_node ;;
+      perl) _select_perl ;;
+      *) return 1 ;;
+    esac
+    return $?
+  fi
+
+  _select_python3 || _select_node || _select_perl
 }
 
 get_browser_data_dirs() {
@@ -869,19 +918,77 @@ load_updater_env_if_needed() {
   done < "$env_file"
 }
 
-apply_macos_system_proxy() {
-  [[ "$OS_NAME" == "Darwin" ]] || return 0
-  if [[ -n "${HTTPS_PROXY:-}" || -n "${https_proxy:-}" || -n "${ALL_PROXY:-}" || -n "${all_proxy:-}" ]]; then
-    return 0
+# 读取 .tgs-updater-env 中缓存的代理（不修改当前进程环境变量），输出 "https:<url>" 或 "all:<url>"
+read_updater_env_proxy() {
+  [[ -n "${TARGET_DIR:-}" ]] || return 0
+  local env_file="${TARGET_DIR}/${ENV_FILE}"
+  [[ -f "$env_file" ]] || return 0
+
+  local p_https_u="" p_https_l="" p_all_u="" p_all_l="" p_http_u="" p_http_l=""
+  local line key val first_ch last_ch
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" == *"="* ]] || continue
+
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+
+    case "$key" in
+      HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|http_proxy|https_proxy|all_proxy)
+        ;;
+      *)
+        continue
+        ;;
+    esac
+
+    if [[ ${#val} -ge 2 ]]; then
+      first_ch="${val:0:1}"
+      last_ch="${val: -1}"
+      if [[ ( "$first_ch" == '"' && "$last_ch" == '"' ) || ( "$first_ch" == "'" && "$last_ch" == "'" ) ]]; then
+        val="${val:1:${#val}-2}"
+      fi
+    fi
+
+    [[ -n "$val" ]] || continue
+    case "$key" in
+      HTTPS_PROXY) p_https_u="$val" ;;
+      https_proxy) p_https_l="$val" ;;
+      ALL_PROXY)   p_all_u="$val" ;;
+      all_proxy)   p_all_l="$val" ;;
+      HTTP_PROXY)  p_http_u="$val" ;;
+      http_proxy)  p_http_l="$val" ;;
+    esac
+  done < "$env_file"
+
+  if [[ -n "$p_https_u" ]]; then
+    printf 'https:%s\n' "$p_https_u"
+  elif [[ -n "$p_https_l" ]]; then
+    printf 'https:%s\n' "$p_https_l"
+  elif [[ -n "$p_all_u" ]]; then
+    printf 'all:%s\n' "$p_all_u"
+  elif [[ -n "$p_all_l" ]]; then
+    printf 'all:%s\n' "$p_all_l"
+  elif [[ -n "$p_http_u" ]]; then
+    printf 'https:%s\n' "$p_http_u"
+  elif [[ -n "$p_http_l" ]]; then
+    printf 'https:%s\n' "$p_http_l"
   fi
+}
+
+# 实时检测 macOS 系统代理，输出 "HTTPS=http://host:port" 或 "ALL=socks5h://host:port"
+detect_macos_system_proxy() {
+  [[ "$OS_NAME" == "Darwin" ]] || return 0
   command -v scutil >/dev/null 2>&1 || return 0
 
   local proxy_info
   proxy_info="$(scutil --proxy 2>/dev/null || true)"
   [[ -n "$proxy_info" ]] || return 0
 
-  local inferred=""
-  inferred="$(printf '%s\n' "$proxy_info" | awk '
+  printf '%s\n' "$proxy_info" | awk '
     /HTTPSEnable[[:space:]]*:[[:space:]]*1/ { https_on=1 }
     /HTTPSProxy[[:space:]]*:/ { https_host=$3 }
     /HTTPSPort[[:space:]]*:/ { https_port=$3 }
@@ -900,12 +1007,61 @@ apply_macos_system_proxy() {
         printf "ALL=socks5h://%s:%s\n", socks_host, socks_port
       }
     }
-  ')"
+  '
+}
 
+apply_macos_system_proxy() {
+  [[ "$OS_NAME" == "Darwin" ]] || return 0
+  if [[ -n "${HTTPS_PROXY:-}" || -n "${https_proxy:-}" || -n "${ALL_PROXY:-}" || -n "${all_proxy:-}" ]]; then
+    return 0
+  fi
+
+  local inferred=""
+  inferred="$(detect_macos_system_proxy)"
   if [[ "$inferred" == HTTPS=* ]]; then
     export HTTPS_PROXY="${inferred#HTTPS=}"
   elif [[ "$inferred" == ALL=* ]]; then
     export ALL_PROXY="${inferred#ALL=}"
+  fi
+}
+
+ACTIVE_PROXY_MODE=""
+
+clear_all_proxy_vars() {
+  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+}
+
+apply_proxy_candidate() {
+  local mode="$1"
+  local url="${2:-}"
+  ACTIVE_PROXY_MODE="$mode"
+  case "$mode" in
+    env)
+      return 0
+      ;;
+    https)
+      clear_all_proxy_vars
+      if [[ -n "$url" ]]; then
+        export HTTPS_PROXY="$url" HTTP_PROXY="$url" https_proxy="$url" http_proxy="$url"
+      fi
+      ;;
+    all)
+      clear_all_proxy_vars
+      if [[ -n "$url" ]]; then
+        export ALL_PROXY="$url" all_proxy="$url"
+      fi
+      ;;
+    direct)
+      clear_all_proxy_vars
+      ;;
+  esac
+}
+
+tgs_curl() {
+  if [[ "${ACTIVE_PROXY_MODE:-}" == "direct" ]]; then
+    curl --noproxy '*' "$@"
+  else
+    curl "$@"
   fi
 }
 
@@ -954,13 +1110,18 @@ validate_target_dir() {
   fi
 }
 
+is_launchd_loaded() {
+  launchctl print "gui/$(id -u)/${LAUNCHD_LABEL}" >/dev/null 2>&1 || \
+    launchctl list 2>/dev/null | awk -v lbl="$LAUNCHD_LABEL" '$3 == lbl { found=1 } END { exit !found }'
+}
+
 is_auto_enabled() {
   if [[ "$OS_NAME" == "Darwin" ]]; then
     [[ -f "$PLIST_PATH" ]] || return 1
-    if launchctl list 2>/dev/null | grep -q "$LAUNCHD_LABEL"; then
+    if is_launchd_loaded; then
       return 0
     fi
-    return 0
+    return 1
   elif [[ "$OS_NAME" == "Linux" ]]; then
     command -v crontab >/dev/null 2>&1 || return 1
     (crontab -l 2>/dev/null || true) | grep -qF "$CRON_MARKER"
@@ -971,18 +1132,39 @@ is_auto_enabled() {
 }
 
 is_bridge_installed() {
-  local host_dir manifest_file
+  local expected_host="${TARGET_DIR}/native-host.sh"
+  [[ -x "$expected_host" ]] || return 1
+
+  local expected_real=""
+  if select_runtime >/dev/null 2>&1; then
+    expected_real="$(run_helper_script "realpath" "$expected_host" 2>/dev/null || true)"
+  fi
+
+  local host_dir manifest_file manifest_raw manifest_path manifest_real
   while IFS= read -r host_dir; do
     [[ -n "$host_dir" ]] || continue
     manifest_file="${host_dir}/${HOST_MANIFEST_FILE}"
     if [[ -f "$manifest_file" ]]; then
-      if [[ -x "${TARGET_DIR}/native-host.sh" ]]; then
+      manifest_raw="$(cat "$manifest_file" 2>/dev/null || true)"
+      manifest_path="$(extract_json_field "$manifest_raw" "path")"
+      if [[ "$manifest_path" == "$expected_host" ]]; then
         return 0
       fi
-      return 0
+      if [[ -n "$manifest_path" && -n "$expected_real" && -e "$manifest_path" ]]; then
+        manifest_real="$(run_helper_script "realpath" "$manifest_path" 2>/dev/null || true)"
+        if [[ -n "$manifest_real" && "$manifest_real" == "$expected_real" ]]; then
+          return 0
+        fi
+      fi
     fi
   done < <(get_native_host_dirs)
   return 1
+}
+
+shell_sq() {
+  local s="$1"
+  local rep="'\\''"
+  printf "'%s'" "${s//\'/$rep}"
 }
 
 xml_escape() {
@@ -997,10 +1179,10 @@ xml_escape() {
 do_auto() {
   validate_target_dir
   [[ -f "${TARGET_DIR}/update.sh" ]] || die "目标目录缺少 update.sh，无法注册自动更新任务: ${TARGET_DIR}/update.sh"
-  chmod +x "${TARGET_DIR}/update.sh"
+  chmod +x "${TARGET_DIR}/update.sh" || die "设置 update.sh 可执行权限失败"
 
   if [[ "$OS_NAME" == "Darwin" ]]; then
-    mkdir -p "$(dirname "$PLIST_PATH")"
+    mkdir -p "$(dirname "$PLIST_PATH")" "$(dirname "$LOG_FILE")" || die "创建定时任务目录失败"
     local escaped_script escaped_dir escaped_log
     escaped_script="$(xml_escape "${TARGET_DIR}/update.sh")"
     escaped_dir="$(xml_escape "$TARGET_DIR")"
@@ -1012,6 +1194,9 @@ do_auto() {
     fi
     if [[ -n "${ALL_PROXY:-}" ]]; then
       proxy_xml="${proxy_xml}    <key>ALL_PROXY</key><string>$(xml_escape "$ALL_PROXY")</string>"$'\n'
+    fi
+    if [[ -n "$proxy_xml" ]]; then
+      proxy_xml="${proxy_xml}    <key>TGS_PROXY_FROM_ENV_FILE</key><string>1</string>"$'\n'
     fi
 
     cat > "$PLIST_PATH" <<EOF
@@ -1060,15 +1245,21 @@ EOF
     fi
   elif [[ "$OS_NAME" == "Linux" ]]; then
     command -v crontab >/dev/null 2>&1 || die "未找到 crontab 命令，无法注册 Linux 定时任务"
-    local existing new_line
+    if [[ "$TARGET_DIR" == *$'\n'* || "$LOG_FILE" == *$'\n'* ]]; then
+      die "目标目录或日志路径包含换行符，无法写入 crontab"
+    fi
+    mkdir -p "$(dirname "$LOG_FILE")" || die "创建日志目录失败"
+    local existing cmd_part new_line
     existing="$(crontab -l 2>/dev/null || true)"
-    new_line="0 */6 * * * /usr/bin/env bash \"${TARGET_DIR}/update.sh\" --quiet \"${TARGET_DIR}\" >> \"${LOG_FILE}\" 2>&1 ${CRON_MARKER}"
+    cmd_part="/usr/bin/env bash $(shell_sq "${TARGET_DIR}/update.sh") --quiet $(shell_sq "$TARGET_DIR") >> $(shell_sq "$LOG_FILE") 2>&1"
+    cmd_part="${cmd_part//%/\\%}"
+    new_line="0 */6 * * * ${cmd_part} ${CRON_MARKER}"
     {
       if [[ -n "$existing" ]]; then
         printf '%s\n' "$existing" | grep -vF "$CRON_MARKER" || true
       fi
       printf '%s\n' "$new_line"
-    } | crontab -
+    } | crontab - || die "写入 Linux crontab 定时任务失败"
 
     if [[ "$JSON_MODE" -eq 1 ]]; then
       emit_json "{\"ok\":true,\"autoEnabled\":true,\"message\":\"已注册 Linux crontab 定时自动更新（每 6 小时静默检查）\"}"
@@ -1105,7 +1296,7 @@ do_unauto() {
     existing="$(crontab -l 2>/dev/null || true)"
     if printf '%s\n' "$existing" | grep -qF "$CRON_MARKER"; then
       filtered="$(printf '%s\n' "$existing" | grep -vF "$CRON_MARKER" || true)"
-      printf '%s\n' "$filtered" | crontab -
+      printf '%s\n' "$filtered" | crontab - || die "卸载 Linux crontab 定时自动更新任务失败"
       if [[ "$JSON_MODE" -eq 1 ]]; then
         emit_json "{\"ok\":true,\"autoEnabled\":false,\"message\":\"已卸载 Linux crontab 定时自动更新任务\"}"
       else
@@ -1136,14 +1327,12 @@ do_status() {
   if is_auto_enabled; then
     auto_bool="true"
     if [[ "$OS_NAME" == "Darwin" ]]; then
-      if launchctl list 2>/dev/null | grep -q "$LAUNCHD_LABEL"; then
-        auto_state="已开启 (launchd 运行中: ${PLIST_PATH})"
-      else
-        auto_state="已配置 plist（未加载，可运行 --auto 重新激活: ${PLIST_PATH}）"
-      fi
+      auto_state="已开启 (launchd 运行中: ${PLIST_PATH})"
     else
       auto_state="已开启 (crontab: ${CRON_MARKER})"
     fi
+  elif [[ "$OS_NAME" == "Darwin" && -f "$PLIST_PATH" ]]; then
+    auto_state="已配置 plist（未加载，可运行 --auto 重新激活: ${PLIST_PATH}）"
   fi
   if is_bridge_installed; then
     bridge_bool="true"
@@ -1164,19 +1353,99 @@ do_status() {
 }
 
 fetch_remote_info() {
-  load_updater_env_if_needed
-  apply_macos_system_proxy
   command -v curl >/dev/null 2>&1 || die "未找到 curl，请先安装 curl"
 
-  local manifest_body commit_body
-  manifest_body="$(curl -fsSL --connect-timeout 8 --max-time 20 -H "User-Agent: tab-group-search-updater" "$REMOTE_MANIFEST_URL")" || \
-    die "无法获取远端 manifest.json（请检查网络或设置 HTTPS_PROXY / ALL_PROXY）"
+  local explicit_proxy=0 explicit_url="" incoming_cand=""
+  if [[ -n "${HTTPS_PROXY:-}" || -n "${https_proxy:-}" || -n "${ALL_PROXY:-}" || -n "${all_proxy:-}" || -n "${HTTP_PROXY:-}" || -n "${http_proxy:-}" ]]; then
+    if [[ "${TGS_PROXY_FROM_ENV_FILE:-0}" != "1" ]]; then
+      explicit_proxy=1
+      explicit_url="${HTTPS_PROXY:-${https_proxy:-${ALL_PROXY:-${all_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}}}"
+    else
+      if [[ -n "${HTTPS_PROXY:-}" ]]; then
+        incoming_cand="https:${HTTPS_PROXY}"
+      elif [[ -n "${https_proxy:-}" ]]; then
+        incoming_cand="https:${https_proxy}"
+      elif [[ -n "${ALL_PROXY:-}" ]]; then
+        incoming_cand="all:${ALL_PROXY}"
+      elif [[ -n "${all_proxy:-}" ]]; then
+        incoming_cand="all:${all_proxy}"
+      elif [[ -n "${HTTP_PROXY:-}" ]]; then
+        incoming_cand="https:${HTTP_PROXY}"
+      elif [[ -n "${http_proxy:-}" ]]; then
+        incoming_cand="https:${http_proxy}"
+      fi
+    fi
+  fi
 
-  REMOTE_VERSION="$(extract_json_field "$manifest_body" "version")"
-  [[ -n "$REMOTE_VERSION" ]] || die "解析远端 manifest.json 版本号失败"
+  load_updater_env_if_needed
+
+  local -a candidates=()
+  local -a seen_urls=()
+  local cand_list_item url_item already_seen dup
+
+  if [[ "$explicit_proxy" -eq 1 ]]; then
+    if [[ -n "$explicit_url" ]]; then
+      seen_urls+=("$explicit_url")
+    fi
+    candidates+=("env:")
+  fi
+
+  local sys_proxy="" sys_cand=""
+  sys_proxy="$(detect_macos_system_proxy)"
+  if [[ "$sys_proxy" == HTTPS=* ]]; then
+    sys_cand="https:${sys_proxy#HTTPS=}"
+  elif [[ "$sys_proxy" == ALL=* ]]; then
+    sys_cand="all:${sys_proxy#ALL=}"
+  fi
+
+  local cached_cand=""
+  cached_cand="$(read_updater_env_proxy)"
+  if [[ -z "$cached_cand" && -n "$incoming_cand" ]]; then
+    cached_cand="$incoming_cand"
+  fi
+
+  for cand_list_item in "$sys_cand" "$cached_cand"; do
+    [[ -n "$cand_list_item" ]] || continue
+    url_item="${cand_list_item#*:}"
+    [[ -n "$url_item" ]] || continue
+    dup=0
+    if [[ ${#seen_urls[@]} -gt 0 ]]; then
+      for already_seen in "${seen_urls[@]}"; do
+        if [[ "$already_seen" == "$url_item" ]]; then
+          dup=1
+          break
+        fi
+      done
+    fi
+    if [[ "$dup" -eq 0 ]]; then
+      seen_urls+=("$url_item")
+      candidates+=("$cand_list_item")
+    fi
+  done
+
+  candidates+=("direct:")
+
+  local manifest_body="" commit_body="" cand cand_mode cand_url fetched=0 parsed_ver=""
+  for cand in "${candidates[@]}"; do
+    cand_mode="${cand%%:*}"
+    cand_url="${cand#*:}"
+    apply_proxy_candidate "$cand_mode" "$cand_url"
+    if manifest_body="$(tgs_curl -fsSL --connect-timeout 6 --max-time 15 -H "User-Agent: tab-group-search-updater" "$REMOTE_MANIFEST_URL" 2>/dev/null)"; then
+      parsed_ver="$(extract_json_field "$manifest_body" "version" 2>/dev/null || true)"
+      if [[ -n "$parsed_ver" ]]; then
+        REMOTE_VERSION="$parsed_ver"
+        fetched=1
+        break
+      fi
+    fi
+  done
+
+  if [[ "$fetched" -ne 1 ]]; then
+    die "无法获取远端 manifest.json（已尝试实时系统代理、缓存代理与直连均失败，请检查网络或代理设置）"
+  fi
 
   REMOTE_SHA=""
-  if commit_body="$(curl -fsSL --connect-timeout 8 --max-time 20 -H "User-Agent: tab-group-search-updater" "$REMOTE_COMMIT_API" 2>/dev/null)"; then
+  if commit_body="$(tgs_curl -fsSL --connect-timeout 8 --max-time 20 -H "User-Agent: tab-group-search-updater" "$REMOTE_COMMIT_API" 2>/dev/null)"; then
     REMOTE_SHA="$(extract_json_field "$commit_body" "sha")"
   fi
 }
@@ -1246,8 +1515,8 @@ do_check_or_update() {
     command -v git >/dev/null 2>&1 || die "检测到 .git 目录，但未找到 git 命令"
     local dirty branch
     dirty="$(git -C "$TARGET_DIR" status --porcelain)"
-    if [[ -n "$dirty" && "$FORCE" -eq 0 ]]; then
-      die "检测到 Git 工作区存在未提交改动，已拒绝覆盖！请先 commit 或 stash 改动后再试（或明确使用 --force）。"
+    if [[ -n "$dirty" && "${TGS_ALLOW_DIRTY:-0}" != "1" ]]; then
+      die "检测到 Git 工作区存在未提交改动，已拒绝覆盖！请先 commit 或 stash 改动后再试（如确需强制覆盖请设置 TGS_ALLOW_DIRTY=1）。"
     fi
     branch="$(git -C "$TARGET_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || printf '')"
     if [[ "$branch" == "$BRANCH" && -z "$dirty" ]]; then
@@ -1277,15 +1546,18 @@ do_check_or_update() {
 
   # 普通解压用户路径（或 --force 强制覆盖）
   local tmp_dir extract_dir src_dir=""
-  tmp_dir="$(mktemp -d)"
+  tmp_dir="$(mktemp -d)" || die "创建临时目录失败"
   CLEANUP_TMP_DIR="$tmp_dir"
   extract_dir="${tmp_dir}/extract"
-  mkdir -p "$extract_dir"
+  mkdir -p "$extract_dir" || die "创建临时解压目录失败"
 
   local downloaded=0
   if command -v tar >/dev/null 2>&1; then
     local tar_path="${tmp_dir}/main.tar.gz"
-    if curl -fsSL --connect-timeout 8 --max-time 60 -H "User-Agent: tab-group-search-updater" "$ARCHIVE_TAR_URL" -o "$tar_path" 2>/dev/null; then
+    if tgs_curl -fsSL --connect-timeout 8 --max-time 60 -H "User-Agent: tab-group-search-updater" "$ARCHIVE_TAR_URL" -o "$tar_path" 2>/dev/null; then
+      if tar -tzf "$tar_path" 2>/dev/null | grep -qE '(^/|(^|/)\.\.(/|$))'; then
+        die "压缩包包含非法路径穿越"
+      fi
       if tar -xzf "$tar_path" -C "$extract_dir" 2>/dev/null; then
         downloaded=1
       fi
@@ -1294,15 +1566,20 @@ do_check_or_update() {
 
   if [[ "$downloaded" -eq 0 ]]; then
     local zip_path="${tmp_dir}/main.zip"
-    curl -fsSL --connect-timeout 8 --max-time 60 -H "User-Agent: tab-group-search-updater" "$ARCHIVE_ZIP_URL" -o "$zip_path" || \
+    tgs_curl -fsSL --connect-timeout 8 --max-time 60 -H "User-Agent: tab-group-search-updater" "$ARCHIVE_ZIP_URL" -o "$zip_path" || \
       die "下载源码包失败（tar.gz 与 zip 均失败），请检查网络或代理设置。"
     if command -v unzip >/dev/null 2>&1; then
-      unzip -q "$zip_path" -d "$extract_dir"
+      unzip -q "$zip_path" -d "$extract_dir" || die "解压 zip 源码包失败"
     elif select_runtime && [[ "$RUNTIME_KIND" == "python3" ]]; then
-      "$RUNTIME_BIN" -m zipfile -e "$zip_path" "$extract_dir"
+      "$RUNTIME_BIN" -m zipfile -e "$zip_path" "$extract_dir" || die "使用 python3 解压 zip 源码包失败"
     else
       die "未找到 unzip 或可用的 python3，无法解压 zip 源码包"
     fi
+  fi
+
+  # 安全校验：禁止压缩包内包含符号链接
+  if [[ -n "$(find "$extract_dir" -type l 2>/dev/null | head -n 1)" ]]; then
+    die "压缩包包含非法符号链接"
   fi
 
   # 定位解压后的源码根目录
@@ -1311,7 +1588,7 @@ do_check_or_update() {
   else
     local candidate
     for candidate in "${extract_dir}"/*; do
-      if [[ -d "$candidate" && -f "${candidate}/manifest.json" ]]; then
+      if [[ -d "$candidate" && ! -L "$candidate" && -f "${candidate}/manifest.json" ]]; then
         src_dir="$candidate"
         break
       fi
@@ -1319,6 +1596,19 @@ do_check_or_update() {
   fi
 
   [[ -n "$src_dir" ]] || die "解压包中未找到包含 manifest.json 的源码根目录，已中止"
+
+  if [[ -L "$src_dir" || -n "$(find "$src_dir" -type l 2>/dev/null | head -n 1)" ]]; then
+    die "压缩包包含非法符号链接"
+  fi
+
+  if select_runtime >/dev/null 2>&1; then
+    local real_extract real_src
+    real_extract="$(run_helper_script "realpath" "$extract_dir" 2>/dev/null || true)"
+    real_src="$(run_helper_script "realpath" "$src_dir" 2>/dev/null || true)"
+    if [[ -n "$real_extract" && -n "$real_src" && "$real_src" != "$real_extract" && "$real_src" != "$real_extract/"* ]]; then
+      die "压缩包路径校验失败：源码目录越界"
+    fi
+  fi
 
   # 严格校验关键文件，防止残包破坏扩展
   local required_file
@@ -1328,20 +1618,25 @@ do_check_or_update() {
 
   # 原地覆盖（保留目标目录本身及 .git / .tgs-update-sha / .tgs-updater-env）
   if command -v rsync >/dev/null 2>&1; then
-    rsync -a --exclude='.git' --exclude="$SHA_FILE" --exclude="$ENV_FILE" "${src_dir}/" "${TARGET_DIR}/"
+    rsync -a --no-links --exclude='.git' --exclude="$SHA_FILE" --exclude="$ENV_FILE" "${src_dir}/" "${TARGET_DIR}/" || \
+      die "同步更新文件到目标目录失败"
   else
     (
-      cd "$src_dir"
+      cd "$src_dir" || exit 1
       for item in * .[!.]* ..?*; do
         [[ -e "$item" ]] || continue
-        [[ "$item" == ".git" || "$item" == "$SHA_FILE" || "$item" == "$ENV_FILE" ]] && continue
-        cp -R "$item" "${TARGET_DIR}/"
+        [[ "$item" == "." || "$item" == ".." || "$item" == ".git" || "$item" == "$SHA_FILE" || "$item" == "$ENV_FILE" ]] && continue
+        cp -R "$item" "${TARGET_DIR}/" || exit 1
       done
-    )
+    ) || die "复制更新文件到目标目录失败"
   fi
 
-  [[ -f "${TARGET_DIR}/update.sh" ]] && chmod +x "${TARGET_DIR}/update.sh"
-  [[ -f "${TARGET_DIR}/native-host.sh" ]] && chmod +x "${TARGET_DIR}/native-host.sh"
+  if [[ -f "${TARGET_DIR}/update.sh" ]]; then
+    chmod +x "${TARGET_DIR}/update.sh" || die "设置 update.sh 可执行权限失败"
+  fi
+  if [[ -f "${TARGET_DIR}/native-host.sh" ]]; then
+    chmod +x "${TARGET_DIR}/native-host.sh" || die "设置 native-host.sh 可执行权限失败"
+  fi
 
   if [[ -n "$REMOTE_SHA" && ! -d "${TARGET_DIR}/.git" ]]; then
     printf '%s\n' "$REMOTE_SHA" > "${TARGET_DIR}/${SHA_FILE}"

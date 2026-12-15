@@ -1,11 +1,17 @@
 #!/bin/bash
-# 重新生成展示页用的真实样式资产: DOM 快照 + CSS + 图标
-set -e
-cd "$(dirname "$0")"
-node snapshot.mjs
-python3 - <<'PY'
+# 重新生成展示页用的真实样式资产: DOM 快照 + CSS + 图标 (可选 --shots 重截弹窗图)
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/../.." && pwd))"
+cd "$ROOT"
+
+node "$ROOT/scripts/site/snapshot.mjs"
+if [ "${1:-}" = "--shots" ] || [ "${TGS_BUILD_SHOTS:-0}" = "1" ]; then
+  node "$ROOT/scripts/site/shots.mjs"
+fi
+
+TGS_ROOT="$ROOT" python3 - <<'PY'
 import json, re, hashlib, os, shutil
-root = '/Users/qianyuchen/tab-group-search'
+root = os.environ['TGS_ROOT']
 p = root + '/site/assets/states.json'
 d = json.load(open(p, encoding='utf-8'))
 favs = {}

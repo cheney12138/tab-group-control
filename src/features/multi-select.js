@@ -11,10 +11,9 @@
 // 选择集只在 render 收尾时对着 state.filtered 剪枝(见 syncMultiSelectionUI):
 // 不剪的后果是「搜索缩小范围后按 ⌘⌫, 把看不见的行一起关了」。
 import { resultsEl, input, indexOfRow } from '../core/dom.js';
-import { state, multiSelected, tabItemByTabId } from '../core/store.js';
+import { state, multiSelected, tabItemByTabId, renderEpoch } from '../core/store.js';
 import { clearActiveUnit, setActive, scrollPastSticky } from './nav.js';
 import { closeTabsByIds } from './close-batch.js';
-import { renderEpoch } from './render.js';
 
 let rangeBase = null; // 区间选择开始前的选中快照; null = 当前没有在演区间
 const hintEl = document.getElementById('multiHint');

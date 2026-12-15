@@ -1,16 +1,12 @@
 // 验证休眠 tab 唤起: discarded 的行被点击时, 扩展显式 reload(而不是落在空白帧)
 // 注意: 点击行会 window.close(), reload 记录写 localStorage, 从常驻 helper 页读取
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-dsc-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-dsc', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok) => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}`); };
+
+try {
 
 const helper = await ctx.newPage(); // 常驻页: localStorage 读取端
 await helper.goto(`chrome-extension://${id}/popup.html?win=1`);
@@ -63,6 +59,8 @@ chk(`discard 行被点击 → 显式 reload(${JSON.stringify(calls1)})`, calls1.
 const calls2 = await clickRow('素材页一');
 chk(`正常行被点击 → 不多余 reload(${JSON.stringify(calls2)})`, !calls2.includes(101));
 
-console.log(`\n  ${pass} passed, ${fail} failed`);
-await ctx.close();
+  console.log(`\n  ${pass} passed, ${fail} failed`);
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

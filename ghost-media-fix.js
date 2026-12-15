@@ -15,13 +15,19 @@
     Boolean(el.currentSrc) ||
     Boolean(el.getAttribute('src')); // src="" 会被解析成页面 URL，必须看 attribute
 
+  const tearingDown = new WeakSet();
+
   const teardown = (el) => {
+    if (tearingDown.has(el)) return;
+    tearingDown.add(el);
     try {
       el.pause();
       el.removeAttribute('src');
-      el.removeAttribute('srcObject');
+      if (el.srcObject) el.srcObject = null;
       el.load(); // 释放资源并销毁媒体会话
-    } catch (_) { /* noop */ }
+    } catch (_) { /* noop */ } finally {
+      setTimeout(() => tearingDown.delete(el), 0);
+    }
   };
 
   // ---- 1. 劫持 play()：空源元素不进入激活状态 ----
@@ -60,9 +66,14 @@
             sweep(n);
           }
         });
-      } else if (m.type === 'attributes' && m.target) {
-        // src 被移除/清空后再次 teardown
-        if (!hasRealSource(m.target)) teardown(m.target);
+      } else if (
+        m.type === 'attributes' &&
+        m.target?.matches?.('video, audio') &&
+        !tearingDown.has(m.target) &&
+        !hasRealSource(m.target)
+      ) {
+        // src 被移除/清空后再次 teardown（仅针对媒体元素并跳过自身 teardown 触发的变更）
+        teardown(m.target);
       }
     }
   });

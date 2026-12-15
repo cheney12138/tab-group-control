@@ -1,10 +1,12 @@
 // features/views.js: 视图切换(组件) grouped / recent / current
-// 纯模块(依赖全部可 import,无需注入): state.view 共享于 core/store.state
+// render() 通过 initViews({ render }) 注入, 避免 views <-> render 循环依赖
 import { positionTabSlider, input } from '../core/dom.js';
 import { state } from '../core/store.js';
 import { search, searchValue } from './search.js';
-import { render } from './render.js';
 import { setActive, focusCurrentTab } from './nav.js';
+
+let onRender = () => {};
+let viewTabs = [];
 
 export const VIEWS = ['grouped', 'recent', 'current'];
 const ENABLED_VIEWS_KEY = 'tgs-enabled-views';
@@ -27,8 +29,6 @@ let enabledViews = loadEnabledViews();
 export function getEnabledViews() {
   return [...enabledViews];
 }
-
-const viewTabs = [...document.querySelectorAll('.view-tab')];
 
 export function setViewVisible(view, visible) {
   if (!VIEWS.includes(view)) return false;
@@ -60,7 +60,7 @@ export function setView(v) {
   viewTabs.forEach(b => b.classList.toggle('active', b.dataset.view === v));
   state.activeIndex = -1;
   search(searchValue());
-  render();
+  onRender();
   // 延后一帧再量算: 避免在 render() 重建列表的同一任务里强制同步布局,
   // 那会把长任务压在滑块过渡起始帧上(表现为开头顿一下)
   requestAnimationFrame(() => positionTabSlider(document.querySelector('.view-tabs')));
@@ -70,13 +70,18 @@ export function setView(v) {
     else focusCurrentTab();
   }
 }
-viewTabs.forEach(b => b.addEventListener('click', () => {
-  setView(b.dataset.view);
-  input.focus();
-}));
-// 模块初始化(首帧同步,零闪烁): 显隐 → 视图校验 → 激活态与滑块对齐
-viewTabs.forEach(b => { b.hidden = !enabledViews.includes(b.dataset.view); });
-const savedView = localStorage.getItem('tgs-view');
-state.view = enabledViews.includes(savedView) ? savedView : enabledViews[0];
-viewTabs.forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
-positionTabSlider(document.querySelector('.view-tabs'));
+
+export function initViews({ render } = {}) {
+  if (typeof render === 'function') onRender = render;
+  viewTabs = [...document.querySelectorAll('.view-tab')];
+  viewTabs.forEach(b => b.addEventListener('click', () => {
+    setView(b.dataset.view);
+    input.focus();
+  }));
+  // 模块初始化(首帧同步,零闪烁): 显隐 → 视图校验 → 激活态与滑块对齐
+  viewTabs.forEach(b => { b.hidden = !enabledViews.includes(b.dataset.view); });
+  const savedView = localStorage.getItem('tgs-view');
+  state.view = enabledViews.includes(savedView) ? savedView : enabledViews[0];
+  viewTabs.forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+  positionTabSlider(document.querySelector('.view-tabs'));
+}

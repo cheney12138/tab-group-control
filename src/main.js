@@ -14,23 +14,25 @@ import { recentlyRestoredTabs, mediaTabIds, state, collapsed, searchCollapsed, s
 import { remapGroupOrder } from './core/group-order.js';
 import { IS_MAC, MOD, DEBUG } from './core/platform.js';
 // features
-import { loadRulesForEdit, isGroupPopOpen, closeGroupPop } from './features/rules.js';
-import { initSettings, updateSettingsBadge, isSettingsOpen, closeSettingsPanel, toggleSettingsPane } from './features/settings.js';
+import { isGroupPopOpen, closeGroupPop, isRulesImportOpen, closeRulesImport } from './features/rules.js';
+import { initSettings, isSettingsOpen, closeSettingsPanel, toggleSettingsPane } from './features/settings.js';
+import { initArchive, updateSettingsBadge } from './features/archive.js';
 import { initMedia, applyMediaRowState, setMediaBtnState, SVG_MUTE, SVG_UNMUTE, probeMediaTabs, probeOneTab } from './features/media.js';
 import { initUndo, isUndoAvailable, doUndo, restoreUndoBatch } from './features/undo.js';
 import { initClean, cleanStaleTabs } from './features/clean.js';
-import { initNav, setActive, moveActiveTo, focusCurrentTab, navUnits, clearActiveUnit, scrollPastSticky, findGroupOfTab } from './features/nav.js';
-import { initDnd, moveTabToGroupAction } from './features/dnd.js';
+import { initNav, setActive, moveActiveTo, focusCurrentTab, navUnits, clearActiveUnit, findGroupOfTab } from './features/nav.js';
+import { initDnd } from './features/dnd.js';
 import { initCloseBatch } from './features/close-batch.js';
 import { initGroupEdit, isGroupEditOpen, closeGroupEdit } from './features/group-edit.js';
-import { initBackup, isBackupRestoreOpen, closeBackupRestore } from './features/backup.js';
+import { initBackup, isBackupRestoreOpen, closeBackupRestore, isFilePickerOpen } from './features/backup.js';
 import { initUpdater, isUpdateModalOpen, closeUpdateModal } from './features/updater.js';
 import { initSearch, search, searchValue, closeOneDuplicate, resetCmd } from './features/search.js';
 import { hasMultiSelection, clearMultiSelection, extendMultiSelection, closeMultiSelection } from './features/multi-select.js';
 import { initBlockCaret, refreshBlockCaret } from './features/caret.js';
 import { initRender, render, closeTab, switchTo, copyTabUrl, endEntrance, collapseGroupAnimated, expandGroupAnimated } from './features/render.js';
 import { reduceMotion } from './features/row-anim.js';
-import { getEnabledViews, setView } from './features/views.js';
+import { initViews, getEnabledViews, setView } from './features/views.js';
+import { initGroupJump, isGroupJumpOpen, closeGroupJump } from './features/group-jump.js';
 
 // 性能埋点(无条件输出): 脚本开始执行的时刻。
 
@@ -52,12 +54,13 @@ function saveSettings() {
 
 // HTML 里的修饰键占位符填充(mac: ⌘ / Windows: Ctrl+)
 document.querySelectorAll('.k-c, .k-cmd').forEach(el => el.textContent = MOD);
-// Windows 下 ⌫/⇧ 等 mac 符号换成文字
+// Windows 下 ⌫/⇧/⌘ 等 mac 符号换成文字
 if (!IS_MAC) {
   document.querySelectorAll('.shortcut-table td:first-child').forEach(td => {
     td.innerHTML = td.innerHTML
-      .replace('⌫', 'Backspace')
-      .replace('⇧', 'Shift+');
+      .replaceAll('⌫', 'Backspace')
+      .replaceAll('⇧', 'Shift+')
+      .replaceAll('⌘', 'Ctrl+');
   });
 }
 
@@ -94,13 +97,24 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 let groupRefreshTimer = null;
+let refreshGen = 0;
+let userNavigated = false;
+let autoCloseHoldUntil = 0;
+const holdAutoClose = (ms = 2500) => {
+  autoCloseHoldUntil = Math.max(autoCloseHoldUntil, Date.now() + ms);
+};
+
 function scheduleGroupRefresh() {
   clearTimeout(groupRefreshTimer);
   groupRefreshTimer = setTimeout(async () => {
+    if (document.querySelector('.tab-item.closing, .group-header.closing')) return;
     const sig = (list) => JSON.stringify(list.map(x =>
       [x.tab.id, x.tab.url, x.duplicates?.length || 0, x.group?.title || '', !!x.tab.audible]));
     const before = sig(state.allTabs);
+    const gen = refreshGen + 1;
     await loadTabs({ forceFresh: true });
+    if (gen !== refreshGen) return;
+    if (document.querySelector('.tab-item.closing, .group-header.closing')) return;
     if (sig(state.allTabs) !== before) {
       search(searchValue());
       render();
@@ -108,7 +122,16 @@ function scheduleGroupRefresh() {
   }, 400);
 }
 
+const SNAPSHOT_TIMEOUT_MS = 120;
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+  ]);
+}
+
 async function loadTabs(opts = {}) {
+  const gen = ++refreshGen;
   const t0 = performance.now();
   // 优先用 background 维护的快照(worker 常驻,数据即时)——省掉三连查询。
   // 快照陈旧/不可用时回退直接查询。
@@ -118,13 +141,15 @@ async function loadTabs(opts = {}) {
   const currentWinPromise = chrome.windows.getCurrent().catch(() => null);
   if (!opts.forceFresh) {
     try {
-      const resp = await chrome.runtime.sendMessage({ type: 'get-snapshot' });
+      const resp = await withTimeout(
+        chrome.runtime.sendMessage({ type: 'get-snapshot' }), SNAPSHOT_TIMEOUT_MS
+      );
       if (resp?.snapshot) {
         tabs = resp.snapshot.tabs;
         groups = resp.snapshot.groups || [];
         fromSnapshot = true;
       }
-    } catch (e) { /* worker 未就绪等,走正常查询 */ }
+    } catch (e) { /* worker 未就绪或超时,走正常查询 */ }
   }
   if (!fromSnapshot) {
     // 分组查询失败不应拖垮整个列表(例如权限缺失时仍可搜索,只是无分组头)
@@ -136,14 +161,17 @@ async function loadTabs(opts = {}) {
       }),
     ]);
   }
+  let nextCurrentWindowId = null;
   if (IS_STANDALONE) {
     // 独立窗口里 getCurrent 是面板自己(无标签页) —— "当前窗口"取最后聚焦的
     // 普通浏览器窗口(QuicKey 的 getLastWindow 同款语义), 否则当前窗口视图为空
     const wins = await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => []);
-    state.currentWindowId = (wins.find(w => w.focused) || wins[wins.length - 1])?.id ?? null;
+    nextCurrentWindowId = (wins.find(w => w.focused) || wins[wins.length - 1])?.id ?? null;
   } else {
-    state.currentWindowId = (await currentWinPromise)?.id ?? null;
+    nextCurrentWindowId = (await currentWinPromise)?.id ?? null;
   }
+  if (gen !== refreshGen) return false;
+  state.currentWindowId = nextCurrentWindowId;
   if (DEBUG) console.log(`[TGS] loadTabs 耗时: ${(performance.now() - t0).toFixed(1)}ms, 标签数: ${tabs.length}${fromSnapshot ? '(快照)' : '(直查)'}`);
   const groupById = new Map(groups.map(g => [g.id, g]));
   // 收集窗口序号映射(过滤发生在收集之后,保证编号连续且与实际窗口一致)
@@ -270,6 +298,12 @@ document.addEventListener('keydown', async (e) => {
   // ESC: 提前到 isOtherInput 之前处理, 否则焦点在设置控件(select 等)上时,
   // 浏览器默认行为会把 popup 窗口关掉。设置打开→关设置;分组弹层打开→关弹层。
   if (e.key === 'Escape') {
+    if (isGroupJumpOpen()) {
+      e.preventDefault();
+      closeGroupJump();
+      input.focus();
+      return;
+    }
     if (isGroupPopOpen()) {
       e.preventDefault();
       closeGroupPop();
@@ -295,6 +329,11 @@ document.addEventListener('keydown', async (e) => {
       closeBackupRestore();
       return;
     }
+    if (isRulesImportOpen()) {
+      e.preventDefault();
+      closeRulesImport();
+      return;
+    }
     if (isSettingsOpen()) {
       e.preventDefault();
       closeSettingsPanel();
@@ -302,7 +341,9 @@ document.addEventListener('keydown', async (e) => {
     }
   }
   // 设置面板快捷键: 当设置面板打开时, 按 Tab 键绑死在「分组」与「功能」两个 Tab 之间切换 (两主题通用)
-  if (e.key === 'Tab' && isSettingsOpen()) {
+  if (e.key === 'Tab' && isSettingsOpen()
+    && !isUpdateModalOpen() && !isBackupRestoreOpen()
+    && !isRulesImportOpen() && !isGroupPopOpen()) {
     const activeEl = document.activeElement;
     const isEditingText = activeEl && (
       (activeEl.tagName === 'INPUT' && activeEl.type === 'text') ||
@@ -316,10 +357,10 @@ document.addEventListener('keydown', async (e) => {
     }
   }
   const activeEl = document.activeElement;
-  // 设置面板里的控件(如「导出备份」/「恢复…」按钮)拿到焦点时, Enter 必须落到
-  // 按钮本身 —— 下面的标签切换/数字跳转快捷键会把这一下吃掉, 表现成「按回车没反应」
-  // (Escape / Tab 已在上面单独处理过了)
-  if (isSettingsOpen() && activeEl?.closest('#settingsPanel')) return;
+  // 任何覆盖层/面板/弹层打开时阻断背景列表快捷键, 防止穿透触发隐藏列表的导航/切标签/删除
+  if (isSettingsOpen() || isGroupPopOpen() || isGroupEditOpen()
+    || isUpdateModalOpen() || isBackupRestoreOpen()
+    || isRulesImportOpen() || isGroupJumpOpen()) return;
   const isOtherInput = activeEl && activeEl !== input
     && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT'
       || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable);
@@ -342,6 +383,8 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('.group-pop')) return;
   // 分组编辑卡: 名字输入框同理(卡片自己也在 mousedown 上挡了一层)
   if (e.target.closest('.ge-layer')) return;
+  // 分组快捷目录浮层: 内部按钮(如全部收起/展开)不抢焦, 点击具体组块时会显式聚焦输入框
+  if (e.target.closest('#groupJumpPop')) return;
   input.focus();
 });
 
@@ -399,6 +442,7 @@ async function handleShortcuts(e) {
   // Tab / Shift+Tab: 设置面板打开时切换设置Tab, 否则在已启用的视图间循环切换
   if (e.key === 'Tab') {
     e.preventDefault();
+    userNavigated = true;
     if (isSettingsOpen()) {
       toggleSettingsPane();
       return;
@@ -421,6 +465,7 @@ async function handleShortcuts(e) {
 
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
+    userNavigated = true;
     // ⚠️ 必须先于任何 .active 增删: 入场窗口内换选中, 旧行会重播 row-enter 而闪烁
     // (病例与机理见 render.js endEntrance 注释); flush=冲掉窗口内排队的追帧补渲染
     endEntrance(true);
@@ -440,6 +485,7 @@ async function handleShortcuts(e) {
     moveActiveTo(el, { glide: true });
     state.activeIndex = indexOfRow(el);
   } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    userNavigated = true;
     // → 收起 / ← 展开焦点所在的分组; 焦点在标签行上时取该行所属分组
     // recent / current 视图没有分组头,收起无处展示,不响应
     if (state.view !== 'grouped') return;
@@ -606,19 +652,29 @@ document.addEventListener('click', (e) => {
 // 自检(两条命令的输出应当完全一致):
 //   grep -rho 'export function init[A-Za-z]*' src/features | sort -u
 //   grep -o 'init[A-Za-z]*(' src/main.js | tr -d '(' | sort -u
+const refreshData = async (opts) => { await loadTabs(opts); search(searchValue()); };
+
+initViews({ render });
+
 initSettings({
-  refreshData: async (opts) => { await loadTabs(opts); search(searchValue()); },
+  refreshData,
   render,
   focusInput: () => input.focus(),
-  getAllTabs: () => state.allTabs,
   getSettings: () => settings,
   saveSettings,
   cleanStale: cleanStaleTabs,
+});
+
+initArchive({
+  closeSettingsPanel,
+  refreshData,
+  render,
+  getAllTabs: () => state.allTabs,
   afterRestore,
+  holdAutoClose,
 });
 
 // 媒体/撤销/清理组件初始化(同一组注入件,各取所需)
-const refreshData = async (opts) => { await loadTabs(opts); search(searchValue()); };
 initMedia({ getAllTabs: () => state.allTabs, getTabItem: tabItemByTabId });
 initUndo({ refreshData, render, focusCurrentTab });
 initClean({
@@ -650,6 +706,9 @@ initSearch({ render });
 initBlockCaret();
 window.__tgsRefreshCaret = refreshBlockCaret;
 initRender({ refreshData, getSettings: () => settings });
+initGroupJump({ render, endEntrance, focusCurrentTab });
+
+resultsEl.addEventListener('click', () => { userNavigated = true; }, { capture: true });
 
 // 入场动效**允许打断**(2026-10-14 用户口径: "不要强迫用户看完"): 任何主动输入
 // (按键/滚轮/按下/触摸)第一次出现就立即收场入场并冲掉排队的补渲染。
@@ -658,12 +717,131 @@ for (const ev of ['keydown', 'wheel', 'mousedown', 'touchstart']) {
   document.addEventListener(ev, () => endEntrance(true), { capture: true, passive: true });
 }
 
-// 独立窗口的"面板感"(2026-10-14 用户: 不希望 Mission Control / ⌘Tab 里
-// 常驻第二个窗口): 失焦即自关, 用完即走 —— 只有面板聚焦期间才存在于窗口
-// 列表, 点回浏览器它就消失。悬浮面板本质是个窗口, 这个计数避免不了
-// (QuicKey 同样如此), 能做的是把生命周期压到最短。
-// 不关的情况: 刚打开 600ms 内(唤起瞬间的焦点抖动); 设置面板开着(备份选
-// 文件等原生对话框会让窗口失焦, 关了会打断备份); 分组弹层/编辑卡开着。
+// 统一失焦自关控制器(覆盖默认贴图标弹出泡 POPUP 与独立窗口 ?win=1):
+// macOS Chrome 切到其他 App(⌘Tab / 点外部窗口 / 切桌面)时:
+//   ① 默认弹出泡(POPUP)常卡在后台 Chrome 上不关(且父窗口 focused 恒为 false,
+//      onFocusChanged 偶发不派发 WINDOW_ID_NONE);
+//   ② 独立窗口(?win=1)此前 600ms 宽限内失焦被直接丢弃不再补检, 且 #groupJumpPop /
+//      #settingsPanel 会把离开 Chrome 的失焦全部拦死。
+// 普通标签页(如自动化探针直接 goto popup.html)既非 POPUP 也非 ?win=1, 绝不启用。
+function installAutoCloseController({ isStandalone }) {
+  const openedAt = Date.now();
+  let selfWinId = null;
+  let everFocused = document.hasFocus();
+  let closeTimer = null;
+  let pendingReason = null;
+  let pollTimer = null;
+
+  if (isStandalone) {
+    chrome.windows.getCurrent().then(w => { if (w?.id != null) selfWinId = w.id; }).catch(() => {});
+  }
+
+  const cancelPendingClose = () => {
+    if (closeTimer) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+      pendingReason = null;
+    }
+  };
+
+  const onFocus = () => {
+    everFocused = true;
+    cancelPendingClose();
+  };
+
+  const shouldCloseNow = async (reason) => {
+    // 浏览器级明确上报离开 Chrome(WINDOW_ID_NONE) 或页面已隐藏(hidden)时,
+    // 不让 macOS NSPanel/Blink 偶发残留的 document.hasFocus()===true 否决关闭
+    const chromeAppLostFocus = reason === 'app-blur' || reason === 'hidden';
+    if (!chromeAppLostFocus && document.hasFocus()) return false;
+    if (Date.now() < autoCloseHoldUntil) return false;
+    if (isFilePickerOpen()) return false;
+
+    const wins = await chrome.windows.getAll({ populate: false }).catch(() => null);
+    if (chromeAppLostFocus && Array.isArray(wins) && wins.some(w => w.focused)) {
+      // 100ms 内焦点又切回了某个 Chrome 窗口, 取消此次 app-blur 关闭
+      return false;
+    }
+    // 焦点已离开 Chrome(所有 Chrome 窗口均未聚焦, 或浏览器上报 WINDOW_ID_NONE / 页面隐藏):
+    // 默认弹出泡一律关闭; 独立窗口仅在开着「备份恢复 / 规则导入」等待外部复制粘贴时保留
+    const leftChrome = chromeAppLostFocus
+      || (Array.isArray(wins) && !wins.some(w => w.focused));
+
+    if (leftChrome) {
+      if (isStandalone && (isBackupRestoreOpen() || isRulesImportOpen())) return false;
+      return true;
+    }
+
+    // 焦点仍在 Chrome 内(切到其他 Chrome 窗口/网页):
+    // 独立窗口保留设置/编辑/更新等操作面板, 但不再让轻量分组目录(#groupJumpPop)阻塞自关
+    if (isStandalone) {
+      if (isSettingsOpen() || isGroupPopOpen() || isGroupEditOpen()
+        || isUpdateModalOpen() || isBackupRestoreOpen() || isRulesImportOpen()) {
+        return false;
+      }
+      return true;
+    }
+    return true;
+  };
+
+  const startupGraceMs = isStandalone ? 600 : 180;
+  const scheduleClose = (reason, delay = 120) => {
+    cancelPendingClose();
+    pendingReason = reason;
+    // 刚打开宽限期内的焦点抖动不直接丢弃: 推迟到宽限期满后补检一次
+    const minWait = reason === 'app-blur' || reason === 'hidden'
+      ? Math.max(80, delay)
+      : Math.max(delay, (openedAt + startupGraceMs) - Date.now());
+    closeTimer = setTimeout(async () => {
+      closeTimer = null;
+      pendingReason = null;
+      if (await shouldCloseNow(reason)) {
+        window.close();
+      }
+    }, minWait);
+  };
+
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('blur', () => {
+    scheduleClose('blur', 120);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) scheduleClose('hidden', 80);
+  });
+
+  const onWinFocusChanged = (winId) => {
+    if (winId === chrome.windows.WINDOW_ID_NONE) {
+      scheduleClose('app-blur', 100);
+    } else if (isStandalone && selfWinId != null && winId !== selfWinId) {
+      scheduleClose('win-switch', 120);
+    } else if (isStandalone && selfWinId != null && winId === selfWinId) {
+      onFocus();
+    } else if (!isStandalone && pendingReason === 'app-blur') {
+      cancelPendingClose();
+    }
+  };
+  chrome.windows?.onFocusChanged?.addListener(onWinFocusChanged);
+
+  // macOS NSPanel 兜底巡检: 切出 Chrome 时 Chromium 偶发既不发 blur 也不发 WINDOW_ID_NONE,
+  // 仅 document.hasFocus() 变为 false。仅在拿过焦点(everFocused)后才按 350ms 轻量复核。
+  pollTimer = setInterval(() => {
+    if (document.hasFocus()) {
+      everFocused = true;
+      return;
+    }
+    if (!everFocused || closeTimer) return;
+    if (Date.now() - openedAt < startupGraceMs) return;
+    if (Date.now() < autoCloseHoldUntil) return;
+    scheduleClose('poll', 80);
+  }, 350);
+
+  window.addEventListener('pagehide', () => {
+    cancelPendingClose();
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    try { chrome.windows?.onFocusChanged?.removeListener(onWinFocusChanged); } catch (e) {}
+  }, { once: true });
+}
+
 if (IS_STANDALONE) {
   // 标题栏卫生(2026-10-14 用户: "窗口上面这个黑边有点丑, 影响我主题了"):
   // ① macOS 弹窗标题栏显示一长串 chrome-extension:// URL → 改成干净标题;
@@ -682,15 +860,18 @@ if (IS_STANDALONE) {
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor);
 
-  const panelOpenedAt = Date.now();
-  window.addEventListener('blur', () => {
-    setTimeout(() => {
-      if (document.hasFocus()) return;                 // 又聚焦回来了
-      if (Date.now() - panelOpenedAt < 600) return;    // 唤起瞬间抖动
-      if (isSettingsOpen() || isGroupPopOpen() || isGroupEditOpen()) return;
-      window.close();
-    }, 120);
-  });
+  installAutoCloseController({ isStandalone: true });
+} else {
+  // 默认贴图标弹出泡: 仅当确认处于真实 Chrome POPUP 上下文时挂载失焦自关,
+  // 不误伤普通标签页里打开的 popup.html(如调试页/回归探针)
+  const wantBaseUrl = location.href.split('#')[0];
+  chrome.runtime.getContexts?.({ contextTypes: ['POPUP'] })
+    .then((ctxs) => {
+      if (Array.isArray(ctxs) && ctxs.some(c => (c.documentUrl || '').split('#')[0] === wantBaseUrl)) {
+        installAutoCloseController({ isStandalone: false });
+      }
+    })
+    .catch(() => {});
 }
 
 // 唤起时请 background 整理分组(同名合并+空组清理)。此前是纯 fire-and-forget:
@@ -699,12 +880,6 @@ if (IS_STANDALONE) {
 // 现在等应答(3s 超时)确认真的送到了; 超时/报错静默补发一次。仍然不阻塞渲染:
 // 整段是异步的, 首帧早就画完了。
 const TIDY_TIMEOUT_MS = 3000;
-function withTimeout(promise, ms) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('tidy timeout')), ms)),
-  ]);
-}
 async function requestTidyGroups() {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -712,6 +887,44 @@ async function requestTidyGroups() {
         chrome.runtime.sendMessage({ type: 'tidy-groups' }), TIDY_TIMEOUT_MS);
       if (resp?.ok) return;
     } catch (e) { /* worker 冷启动/通道未就绪: 补发一次 */ }
+  }
+}
+
+// 消费 worker 在弹窗失焦关闭后写入的归档恢复结果(ADR-0010)
+async function consumeReopenHint() {
+  try {
+    const stored = await chrome.storage.session?.get?.('tgsReopenHint');
+    const hint = stored?.tgsReopenHint;
+    if (!hint) return false;
+    await chrome.storage.session?.remove?.('tgsReopenHint').catch(() => {});
+    if (Date.now() - (hint.ts || 0) >= 15000) return false;
+
+    const hintTabs = Array.isArray(hint.tabs) ? hint.tabs : [];
+    const hintTabIds = [];
+    for (const t of hintTabs) {
+      if (t?.id) {
+        hintTabIds.push(t.id);
+        recentlyRestoredTabs.set(t.id, {
+          title: t.title || t.url || '',
+          url: t.url || '',
+          favIconUrl: t.favIconUrl || '',
+        });
+      }
+    }
+
+    await loadTabs({ forceFresh: true });
+    search('');
+    const restoredGroup = state.allTabs.find(x => hintTabIds.includes(x.tab.id))?.group
+      || (hint.title ? { title: hint.title, color: hint.color || 'grey' } : null);
+    afterRestore(restoredGroup, hintTabIds);
+    showToast(`已重新打开「${hint.title || '未命名分组'}」(${hintTabs.length} 个标签)${hint.merged ? ',已并入现有同名组' : ''}`);
+    setTimeout(() => {
+      for (const id of hintTabIds) recentlyRestoredTabs.delete(id);
+    }, 8000);
+    return true;
+  } catch (e) {
+    console.error('消费归档恢复提示失败:', e);
+    return false;
   }
 }
 
@@ -725,17 +938,24 @@ async function requestTidyGroups() {
     try {
       const { openAsWindowEnabled } = await chrome.storage.local.get('openAsWindowEnabled');
       if (openAsWindowEnabled) {
-        await chrome.runtime.sendMessage({ type: 'open-standalone' });
-        window.close();
-        return;
+        const resp = await withTimeout(
+          chrome.runtime.sendMessage({ type: 'open-standalone' }), 1500
+        ).catch(() => null);
+        if (resp?.ok) {
+          window.close();
+          return;
+        }
       }
     } catch (e) {}
   }
   await loadTabs();
-  search('');
-  render();
-  // 初始光标落在当前激活标签, Enter 直接回去
-  focusCurrentTab();
+  const consumedReopen = await consumeReopenHint();
+  if (!consumedReopen) {
+    search('');
+    render();
+    // 初始光标落在当前激活标签, Enter 直接回去
+    focusCurrentTab();
+  }
   input.focus();
   // 上一次若是"靶子含激活标签"的批量关闭(关完 popup 就死了), 撤销承诺在 session 里 ——
   // 这里把它接回来, 让 ⌘Z 跨 popup 生死依然有效
@@ -745,20 +965,25 @@ async function requestTidyGroups() {
   const appVersionEl = document.getElementById('appVersion');
   if (appVersionEl) appVersionEl.textContent = 'v' + chrome.runtime.getManifest().version;
   console.log(`[TGS] 首帧完成, JS 侧总耗时 ${(performance.now() - bootT0).toFixed(1)}ms`);
-  console.log('[TGS] BUILD 2026-09-03 v4 (fade-band) — 看不到这行=Chrome 缓存了旧 popup');
   // 首帧不阻塞: 媒体 tab 探测异步跑,命中一个补一个按钮
   probeMediaTabs();
   // 快照追帧: 首帧可能拿到 Tabbiy 归组/新标签 URL 定型前的中间态
   // (新开标签暂在未分组、重复未合并),1s 后静默复核,有变化才重渲染
   setTimeout(async () => {
+    if (document.querySelector('.tab-item.closing, .group-header.closing')) return;
     const sig = (list) => JSON.stringify(list.map(x =>
       [x.tab.id, x.tab.url, x.duplicates?.length || 0, x.group?.title || '', !!x.tab.audible]));
     const before = sig(state.allTabs);
+    const gen = refreshGen + 1;
     await loadTabs();
+    if (gen !== refreshGen) return;
+    if (document.querySelector('.tab-item.closing, .group-header.closing')) return;
     if (sig(state.allTabs) !== before) {
       search(searchValue());
       render();
-      if (!state.searching) focusCurrentTab();
+      if (!state.searching && !userNavigated && !consumedReopen && !isSettingsOpen() && !isGroupJumpOpen()) {
+        focusCurrentTab();
+      }
     }
   }, 1000);
   // 唤起时异步触发分组整理(同名合并+空组清理), 在 background 静默执行,

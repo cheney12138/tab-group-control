@@ -6,23 +6,21 @@
 //
 // 为什么用 CDP 直连: 真 popup 不出现在 playwright 的 pages() 里(它是 POPUP 上下文,
 // 不是 TAB), 只能在浏览器级 Target 域里找到它、attach 进去点按钮。
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const { createRequire } = await import('node:module');
-const req = createRequire('/tmp/x.js');
-const { ws: WS } = req('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright-core/lib/utilsBundle.js');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
+import { launchExtension, loadPlaywrightWs } from './_lib/harness.mjs';
+
+const WS = loadPlaywrightWs();
 const PORT = 9451;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
 
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-ap-${Date.now()}`, {
-  executablePath: EXE, viewport: null, headless: false,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run', `--remote-debugging-port=${PORT}`] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
+const { ctx, sw, cleanup } = await launchExtension({
+  prefix: 'tgs-ap',
+  headless: false,
+  extraArgs: [`--remote-debugging-port=${PORT}`],
+});
 
+try {
 // ---- 浏览器级 CDP: 真 popup 只能从这里进 ----
 const ver = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
 const ws = new WS(ver.webSocketDebuggerUrl, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
@@ -81,7 +79,7 @@ chk('弹窗已打开', opened === 'ok', opened);
 await sleep(900);
 const first = await findPopup();
 chk('找到真 popup 目标', !!first);
-if (!first) { console.log(`\n结果: ${pass} passed, ${fail} failed`); await ctx.close(); process.exit(1); }
+if (!first) { console.log(`\n结果: ${pass} passed, ${fail} failed`); await cleanup(); process.exit(1); }
 const pop = await attach(first.targetId);
 await pop.ev("document.getElementById('settingsBtn').click()");
 await sleep(220);
@@ -123,7 +121,7 @@ for (let i = 0; i < 24 && !second; i++) {
 }
 chk('弹窗被重新唤起(不是凭空消失)', !!second && (await popupContextAlive()),
   second ? `target=${second.targetId}` : '没有新弹窗');
-if (!second) { console.log(`\n结果: ${pass} passed, ${fail} failed`); await ctx.close(); process.exit(1); }
+if (!second) { console.log(`\n结果: ${pass} passed, ${fail} failed`); await cleanup(); process.exit(1); }
 const pop2 = await attach(second.targetId);
 await sleep(1200);
 const liveIds = await sw.evaluate(async () =>
@@ -193,5 +191,7 @@ if (third) {
 }
 
 console.log(`\n结果: ${pass} passed, ${fail} failed`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

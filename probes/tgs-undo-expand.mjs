@@ -4,18 +4,14 @@
 //     ③ 批量撤销多行错峰(transitionDelay 70ms 节拍, 总跨度 ≤ 420ms)
 //     ④ 演完清场: 摘 .expanding + 抹掉全部内联样式(不留固定高)
 //     ⑤ prefers-reduced-motion: 不演, 行直接落位
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
+import { launchExtension } from './_lib/harness.mjs';
+
 const OUT = '/tmp/tgs-undo-expand';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-ux-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-ux', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 // 页面内假数据: 关标签真的从假表里删, 撤销真的往假表里建(否则重渲染会把刚关的行"复活")
 const INIT = ({ tabCount }) => {
@@ -185,5 +181,7 @@ const closeThenUndoAndSample = ({ closeCount = 1, sampleAt = [] }) => {
 }
 
 console.log(`\n结果: ${pass} passed, ${fail} failed`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

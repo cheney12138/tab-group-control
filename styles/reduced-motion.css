@@ -1,0 +1,47 @@
+/* 尊重系统级"减少动效"偏好: 关掉所有入场/脉动/推送动画。
+ * !important 用于覆盖 stagger 行的内联 animation-delay(JS 用
+ * el.style.animationDelay 设的内联值优先级高于样式表,不加 !important
+ * 逐行 stagger 仍会跑)。过渡也一并归零,hover/聚焦无渐变但功能不受影响 */
+/* ⚠️ 2026-09-18 病例(本机):设置里加了「强行动效」开关,开了却毫无变化。真因:本段是媒体查询,
+ * JS 改不了它。想压过它只有两条路:① 后面再写 !important + 更高特异性的规则去"恢复原时长"
+ * —— 没有可用值(animation-duration: revert 在 !important 声明里倒退到 UA 值,不是作者值);
+ * ② 让处决自己带一个可被开关排除的条件 —— 就是下面的 :not()。选 ②:html 上没有
+ * data-force-motion="on" 时才处决 ⇒ 开关打开时这些选择器不匹配,原生时长自然生效。
+ * 属性由 settings.js 的 applyForceMotion() 落地,**默认跟随系统**(2026-11-12 审查 2.5):
+ * 系统开了减弱动态且用户未显式表态时,这里正常处决;显式开过开关才强制。*/
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-force-motion="on"]) *,
+  html:not([data-force-motion="on"]) *::before,
+  html:not([data-force-motion="on"]) *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  html:not([data-force-motion="on"]) .copy-badge { transform: translateY(-50%); }
+  html:not([data-force-motion="on"]) .copy-badge.show { transform: translateY(-50%); }
+  /* 音浪是“正在播放”状态信号,保留细微动画 + 错峰(否则被冻结/同步);暂停态小圆点静态呈现 */
+  html:not([data-force-motion="on"]) .wave-icon.is-playing span { animation-duration: 1.6s !important; }
+  html:not([data-force-motion="on"]) .wave-icon.is-playing span:nth-child(1) { animation-delay: 0s !important; }
+  html:not([data-force-motion="on"]) .wave-icon.is-playing span:nth-child(2) { animation-delay: -0.27s !important; }
+  html:not([data-force-motion="on"]) .wave-icon.is-playing span:nth-child(3) { animation-delay: -0.54s !important; }
+  html:not([data-force-motion="on"]) .wave-icon.is-paused span { animation: none !important; }
+  /* 重复域名定位提示: 保留闪烁(否则被冻结到不可见) */
+  html:not([data-force-motion="on"]) .host-chip.dup-flash { animation: dup-flash 0.56s ease 2 !important; }
+  /* 无效输入拦截提示: 同上,提示信号不能被冻结 */
+  html:not([data-force-motion="on"]) .host-add-input.invalid-flash { animation: invalid-flash 0.56s ease 2 !important; }
+  html:not([data-force-motion="on"]) .rule-group-name input.invalid-flash { animation: invalid-flash 0.56s ease 2 !important; }
+  html:not([data-force-motion="on"]) .tab-item.locating { animation: locate-flash 0.56s ease 2 !important; }
+  /* 撤销倒计时进度条: 是「还剩多久可撤销」的唯一载体, 不能被冻成 scaleX(0)(信息直接消失)。
+   * 冻结成静态满格 —— 6s 的时间信息降级为「窗口还在」, 但至少不丢 */
+  html:not([data-force-motion="on"]) .push-progress {
+    animation: none !important;
+    transform: scaleX(1) !important;
+  }
+  /* Tab 滑块与设置面板抽屉: 保留动画 */
+  html:not([data-force-motion="on"]) .view-tabs .tab-slider,
+  html:not([data-force-motion="on"]) .settings-tabs .tab-slider { transition-duration: 220ms !important; }
+  html:not([data-force-motion="on"]) .settings-panel { transition-duration: 240ms !important; }
+  html:not([data-force-motion="on"]) .group-jump-pop { animation: none !important; }
+  html:not([data-force-motion="on"]) .group-header.group-jump-hit { animation: gj-hit 780ms ease !important; }
+}

@@ -1,13 +1,10 @@
 // tgs-site-group.mjs — 「按网站自动分组」纯函数单测 + 真实扩展 E2E 探针
 // 跑法: node probes/tgs-site-group.mjs
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const fs = await import('node:fs');
-const vm = await import('node:vm');
-const http = await import('node:http');
+import fs from 'node:fs';
+import vm from 'node:vm';
+import http from 'node:http';
+import { REPO, launchExtension } from './_lib/harness.mjs';
 
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0, fail = 0;
@@ -19,11 +16,16 @@ const chk = (name, ok, extra = '') => {
 // ── 0. 纯函数单测 (rules-match.js) ───────────────────────────────────────────
 console.log('\n[0] 纯函数单测: siteGroupNameOfUrl / siteRootOfUrl / 兼容性');
 {
-  const src = fs.readFileSync(`${REPO}/rules-match.js`, 'utf8');
-  const vmCtx = vm.createContext({ URL, Set, Map, Array, Object, String, RegExp });
-  vm.runInContext(src, vmCtx);
-  const sharedSuffixes = vm.runInContext('SHARED_RULE_SUFFIXES', vmCtx);
-  const { siteGroupNameOfUrl, siteRootOfUrl, wildcardAllowed, siteRootOf } = vmCtx;
+  const {
+    SHARED_RULE_SUFFIXES: sharedSuffixes,
+    siteGroupNameOfUrl,
+    siteRootOfUrl,
+    wildcardAllowed,
+    siteRootOf,
+    normalizeSplitDomain,
+    inferSplitDomainsFromRules,
+    siteGroupInfoOfUrl,
+  } = await import(`${REPO}/rules-match.js`);
 
   const cases = [
     ['https://mail.google.com/mail/u/0/', 'google', 'google.com'],
@@ -55,7 +57,6 @@ console.log('\n[0] 纯函数单测: siteGroupNameOfUrl / siteRootOfUrl / 兼容�
   chk('siteRootOf 兼容原有语义',
     siteRootOf('a.co.uk') === 'a.co.uk' && siteRootOf('mail.google.com') === 'google.com');
 
-  const { normalizeSplitDomain, inferSplitDomainsFromRules, siteGroupInfoOfUrl } = vmCtx;
   chk('normalizeSplitDomain 归一化有效域并拒绝非法域',
     normalizeSplitDomain('https://Sankuai.com:8443/app/') === 'sankuai.com'
       && normalizeSplitDomain('*.Sankuai.com') === 'sankuai.com'
@@ -114,18 +115,15 @@ const localPort = server.address().port;
 const LOCAL_URL = `http://127.0.0.1:${localPort}/test`;
 
 // 启动真扩展 Chromium
-const UD = `/tmp/tgs-site-group-${Date.now()}`;
-const ctx = await chromium.launchPersistentContext(UD, {
-  executablePath: EXE,
-  viewport: null,
-  args: ['--headless=new', `--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'],
+const { ctx, sw, id: extId, cleanup } = await launchExtension({
+  prefix: 'tgs-site-group',
+  headless: true,
 });
+try {
 await ctx.route(/^https:\/\/([^/]+\.)?(sankuai\.com|google\.com|example\.org|example\.com)\//, (route) =>
   route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Stub</title>' })
 );
 
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const extId = new URL(sw.url()).host;
 const POPUP = `chrome-extension://${extId}/popup.html`;
 
 const pageErrors = [];
@@ -435,7 +433,8 @@ await wait(400);
 await p.click('label:has(#optSiteGroup)'); // 重新开启 siteGroupEnabled=true
 const st6a = await waitUntil(async () => {
   const s = await getState(setup.winId);
-  return (groupTitleOfTab(s, tMail2Id) === 'google.com' && groupTitleOfTab(s, tCal2Id) === 'google.com') ? s : null;
+  return (groupTitleOfTab(s, tMail2Id) === 'google.com' && groupTitleOfTab(s, tCal2Id) === 'google.com'
+    && groupTitleOfTab(s, setup.tEx1) === 'example' && groupTitleOfTab(s, tEx2Id) === 'example') ? s : null;
 });
 chk('自定义规则占用短名 google 时, 站点组回退为 google.com',
   !!st6a && groupTitleOfTab(st6a, tMail2Id) === 'google.com' && groupTitleOfTab(st6a, tCal2Id) === 'google.com');
@@ -752,6 +751,8 @@ chk('全流程零 pageerror / console.error',
   `pageErrors=${JSON.stringify(pageErrors)} consoleErrors=${JSON.stringify(consoleErrors)} swErrors=${JSON.stringify(swConsoleErrors)}`);
 
 console.log(`\n  ${pass} passed, ${fail} failed`);
-await ctx.close();
-server.close();
+} finally {
+  await cleanup();
+  server.close();
+}
 process.exit(fail ? 1 : 0);

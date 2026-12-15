@@ -1,11 +1,11 @@
 // features/rules.js: 自动分组规则编辑器(组件)
 // 规则存 chrome.storage.local(background 同源读取,storage.onChanged 即时生效)。
 // 对外接口: loadRulesForEdit(设置面板展开时由 main 调用)。
-// 域名解析/匹配函数(parseRuleEntry/ruleHostOfUrl/wildcardAllowed/siteRootOf/
-// ruleChipLabel)来自 rules-match.js(classic script 全局,与 background 共享)
+// 域名解析/匹配函数来自 rules-match.js(与 background 共用 ESM 模块)
 import { showToast } from '../core/dom.js';
 // markText: 与主搜索共用同一套命中高亮(<mark>,全局已有配色)
 import { markText } from '../core/pinyin.js';
+import { parseRuleEntry, wildcardAllowed, ruleChipLabel, ruleHostOfUrl, createRuleMatcher, siteRootOf } from '../../rules-match.js';
 import { hasNativePermission, sendNative } from './updater.js';
 
 // ---- 自动分组规则编辑器 ----
@@ -15,8 +15,10 @@ import { hasNativePermission, sendNative } from './updater.js';
 const rulesListEl = document.getElementById('rulesList');
 const saveRulesBtn = document.getElementById('saveRulesBtn');
 const rulesDirtyDot = document.getElementById('rulesDirtyDot');
+let rulesDirty = false;
 
 function markRulesDirty() {
+  rulesDirty = true;
   saveRulesBtn.classList.add('dirty');
   saveRulesBtn.textContent = '保存规则';
   rulesDirtyDot.classList.add('show');
@@ -25,6 +27,7 @@ function markRulesDirty() {
   applyRulesFilter();
 }
 function clearRulesDirty() {
+  rulesDirty = false;
   saveRulesBtn.classList.remove('dirty');
   saveRulesBtn.textContent = '保存规则';
   rulesDirtyDot.classList.remove('show');
@@ -143,9 +146,11 @@ export async function loadRulesForEdit() {
     // storage 为空(background 首次写入还没跑): 给空态提示,
     // 用户保存任意规则后即建立 storage 数据流
     renderRulesEditor({});
+    clearRulesDirty();
   } catch (e) {
     console.error('读取规则失败:', e);
     renderRulesEditor({});
+    clearRulesDirty();
   }
 }
 
@@ -391,10 +396,21 @@ document.getElementById('addRuleBtn').addEventListener('click', () => {
 // ---- 把当前标签页域名添加到分组(弹层: 新建 或 选已有) ----
 const currentHostBtn = document.getElementById('addCurrentHostBtn');
 let groupPop = null;
+let groupPopCleanup = null;
 // 弹层状态查询/关闭: 全局键盘路由(main)的 ESC 分支需要,export 查询函数
 // 而非可变变量本身,语义更清晰
 export function isGroupPopOpen() { return !!groupPop; }
-export function closeGroupPop() { if (groupPop) { groupPop.remove(); groupPop = null; } }
+export function closeGroupPop() {
+  if (groupPopCleanup) {
+    const cleanup = groupPopCleanup;
+    groupPopCleanup = null;
+    cleanup();
+  }
+  if (groupPop) {
+    groupPop.remove();
+    groupPop = null;
+  }
+}
 // 添加域名走「编辑器草稿」路径,不直写 storage:
 //   ① 直写会绕过「保存规则」按钮——用户还没保存,background 的
 //      storage.onChanged 已触发 groupExistingTabs,Chrome 标签栏的组
@@ -451,39 +467,67 @@ async function addHostToRuleGroup(hostOrEntry, groupName, opts = {}) {
 }
 
 // 拖拽归组专用入口: 把被拖动标签的域名并入目标规则组。
-// 复用编辑器草稿 + saveRules 这条唯一落库口(与「＋ 添加域名」完全同源),而不是
-// 直写 storage——直写会被用户编辑器里的未保存草稿在下一次保存时反向覆盖。
-// 返回 { status, host?, owner? }:
+// 直接以 chrome.storage.local 的 groupRules 为真源读写(不经过 #rulesList DOM),
+// 避免在设置关闭或草稿未保存时把未保存的编辑器状态悄悄落库。
+// 返回 { status, host?, from? }:
 //   added    已并入该组规则
 //   moved    域名原本在别组,已从旧组摘掉改隶本组(from = 旧组名)
 //   covered  该组现有规则已覆盖此域名(精确芯片或通配),无需改动
-//   invalid  取不到域名(非 http(s),如 chrome:// / file://)
+//   invalid  取不到域名(非 http(s),如 chrome:// / file://)或目标不是规则组
 export async function addDraggedTabHostToRule(url, groupName, opts = {}) {
   const host = ruleHostOfUrl(url);
   if (!host || !groupName) return { status: 'invalid' };
-  // 面板从未展开时编辑器是空的: 必须先按 storage 播种。否则 saveRules 读到的
-  // DOM 草稿只有这一组,保存时会把其余规则整体覆盖掉
-  if (!rulesListEl.querySelector('.rule-group')) await loadRulesForEdit();
-  // 目标组规则已经覆盖这个主机 → 规则无需变动
-  if (createRuleMatcher(collectRulesFromEditor()).match(host) === groupName) {
+
+  const stored = await chrome.storage.local.get('groupRules');
+  const rawRules = (stored?.groupRules && typeof stored.groupRules === 'object') ? stored.groupRules : {};
+  // 只允许并入已存在的规则组, 自定义组不能被拖拽静默建出同名规则组
+  if (!Object.prototype.hasOwnProperty.call(rawRules, groupName)) {
+    return { status: 'invalid' };
+  }
+  if (createRuleMatcher(rawRules).match(host) === groupName) {
     return { status: 'covered', host };
   }
-  // 域名只能归属一个分组: 已在别组时从旧组摘掉、改隶本组——拖拽就是用户改主意,
-  // 规则归属跟着走。旧组若因此一枚域名不剩,空组不会被落库
-  // (collectRulesFromEditor 忽略无域名的组),等同那条规则被删掉
-  const owner = [...rulesListEl.querySelectorAll('.rule-group')]
-    .find(g => ruleConflictsWithGroup(g, { host, zone: false, path: '' }));
+
+  const nextRules = {};
+  for (const [k, v] of Object.entries(rawRules)) {
+    if (Array.isArray(v)) nextRules[k] = [...v];
+  }
+
+  // 域名只能归属一个分组: 已在别组时从旧组摘掉、改隶本组(空组不留)
   let from = '';
-  if (owner) {
-    const ownerName = owner.querySelector('.rule-name-input')?.value.trim() || '';
-    if (ownerName !== groupName) {
-      [...owner.querySelectorAll('.host-chip')]
-        .find(c => (c.dataset.host || '') === host && !c.dataset.path)?.remove();
-      from = ownerName;
+  for (const [name, list] of Object.entries(nextRules)) {
+    if (name === groupName) continue;
+    const kept = [];
+    let removed = false;
+    for (const item of list) {
+      const entry = parseRuleEntry(item);
+      if (entry && entry.host === host && !entry.path) {
+        removed = true;
+        continue;
+      }
+      kept.push(item);
+    }
+    if (removed) {
+      if (!from) from = name;
+      if (kept.length) nextRules[name] = kept;
+      else delete nextRules[name];
     }
   }
-  // 与「＋ 添加域名」默认一致: 加精确主机(通配要用户显式声明)
-  await addHostToRuleGroup({ host, zone: false }, groupName, opts);
+
+  const targetList = Array.isArray(nextRules[groupName]) ? nextRules[groupName] : [];
+  const alreadyInTarget = targetList.some(item => {
+    const entry = parseRuleEntry(item);
+    return entry && entry.host === host && !entry.path;
+  });
+  if (!alreadyInTarget) targetList.push(host);
+  nextRules[groupName] = targetList;
+
+  await chrome.storage.local.set({ groupRules: nextRules });
+  chrome.runtime.sendMessage({ type: 'group-existing' }).catch(() => {});
+  // 仅当编辑器无未保存草稿时刷新 #rulesList, 绝不覆盖用户未保存的编辑
+  if (!rulesDirty) {
+    renderRulesEditor(nextRules);
+  }
   return from ? { status: 'moved', host, from } : { status: 'added', host };
 }
 try {
@@ -586,10 +630,16 @@ currentHostBtn.addEventListener('click', async () => {
   document.body.appendChild(pop);
   groupPop = pop;
   inp.focus();
-  const remove = () => { closeGroupPop(); document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onEsc); };
-  const onDoc = (e) => { if (!pop.contains(e.target)) remove(); };
-  const onEsc = (e) => { if (e.key === 'Escape') remove(); };
-  x.addEventListener('click', (e) => { e.stopPropagation(); remove(); });
+  const onDoc = (e) => { if (!pop.contains(e.target)) closeGroupPop(); };
+  const onEsc = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') closeGroupPop();
+  };
+  groupPopCleanup = () => {
+    document.removeEventListener('mousedown', onDoc);
+    document.removeEventListener('keydown', onEsc);
+  };
+  x.addEventListener('click', (e) => { e.stopPropagation(); closeGroupPop(); });
   document.addEventListener('mousedown', onDoc);
   document.addEventListener('keydown', onEsc);
 });
@@ -656,16 +706,29 @@ function parseRulesJson(text) {
     for (const x of list) {
       if (typeof x !== 'string') continue;
       const e = parseRuleEntry(x);
-      if (!e || seen.has(e.host)) continue;
-      seen.add(e.host);
-      cleaned.push(e.zone ? `*.${e.host}` : e.host);
+      if (!e) continue;
+      const key = `${e.host}|${e.path || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const hostPart = e.zone ? `*.${e.host}` : e.host;
+      cleaned.push(e.path ? `${hostPart}${e.path}` : hostPart);
     }
     if (cleaned.length) { rules[name] = cleaned; hosts += cleaned.length; }
   }
   return { rules, hosts };
 }
 
+let rulesImportLayer = null;
+export function isRulesImportOpen() { return !!rulesImportLayer; }
+export function closeRulesImport() {
+  if (!rulesImportLayer) return;
+  rulesImportLayer.remove();
+  rulesImportLayer = null;
+  document.getElementById('importRulesBtn')?.focus();
+}
+
 document.getElementById('importRulesBtn').addEventListener('click', () => {
+  if (rulesImportLayer) return;
   // 轻量弹层: 文本域粘贴 JSON → 解析合并进编辑器(不直接写 storage,
   // 用户可在保存前检查/修改,保存动作与手工编辑完全一致)。
   // 类名 rules-import-layer 供全局焦点兜底监听器豁免(见文件末尾),
@@ -682,15 +745,28 @@ document.getElementById('importRulesBtn').addEventListener('click', () => {
     <div class="tgs-modal-actions"><button type="button" class="io-cancel tgs-btn-ghost">取消</button><button type="button" class="io-confirm tgs-btn-primary">导入</button></div>`;
   layer.appendChild(box);
   document.body.appendChild(layer);
+  rulesImportLayer = layer;
   const area = box.querySelector('.import-json-area');
   const errEl = box.querySelector('.import-json-error');
   area.focus();
-  const close = () => layer.remove();
+  const close = () => closeRulesImport();
   layer.addEventListener('click', (e) => { if (e.target === layer) close(); });
+  layer.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  });
   box.querySelector('.io-cancel').addEventListener('click', close);
   area.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     e.stopPropagation(); // 不触发全局快捷键
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
   });
   box.querySelector('.io-confirm').addEventListener('click', () => {
     let parsed;
@@ -753,11 +829,15 @@ exportRulesBtn.addEventListener('click', async () => {
       }
     }
     const blob = new Blob([JSON.stringify(ordered, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = 'tab-group-rules.json';
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('已导出 tab-group-rules.json（装本地桥后可原地合并追加）');
   } finally {
     exportRulesBtn.disabled = false;

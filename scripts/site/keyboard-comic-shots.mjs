@@ -1,11 +1,12 @@
 // keyboard-comic-shots.mjs — 演示页第 4/5 屏(slash 命令 · 键盘流 · 漫画分镜)视觉自测
-// 跑法: node probes/keyboard-comic-shots.mjs   (截图落到 /tmp/kbd-*.png)
+// 跑法: node scripts/site/keyboard-comic-shots.mjs   (截图落到 /tmp/kbd-*.png)
 // 检查点: 三格/四格缩放有值、行入场可见、/h 半透明、无横向溢出、整页不超屏、控制台无报错
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { REPO, EXE, loadPlaywright } from '../../probes/_lib/harness.mjs';
 
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const URL = 'file:///Users/qianyuchen/tab-group-search/site/demo.html';
+const { chromium } = await loadPlaywright();
+const URL = pathToFileURL(path.join(REPO, 'site/demo.html')).href;
 const VPS = [
   { width: 1440, height: 900 },
   { width: 1280, height: 720 },

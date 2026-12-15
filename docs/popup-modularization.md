@@ -136,3 +136,16 @@ export × 每个文件的"使用 vs import vs 本地定义"），又抓出 4 处
 - **不拆 CSS**（popup.html ~2000 行样式）：JS 稳定后另立任务
 - background.js（691 行）、content.js（72 行）规模健康，不动
 - 每个任务 = 纯行区间搬家 + 补 import/export，不改任何逻辑；搬完即 `node --check`（.mjs 模式）
+
+## 当前演进快照（2026-12）
+
+在最初拆分完成的基础上，项目已进一步演进为全链路 ES Modules 与独立样式分层：
+
+- **样式全面迁出 `popup.html`**：拆分为 `styles/` 下的 `tokens.css`、`base.css`、`panels.css`、`reduced-motion.css` 与 `themes/{linear,ink,sky}.css`。
+- **共享匹配引擎单源化**：`rules-match.js` 转为 ES Module 单一真源，由 `src/bg/*` 与 `src/features/*` 共同 import（消除 `importScripts` 与双份维护）。
+- **`background.js` 模块化拆分**：`manifest.json` 启用 `"type": "module"`，`background.js` 转为轻量事件/消息协调入口，拆出 6 个无环 `src/bg/*.js` 模块：`state.js`、`groups.js`、`archive-reopen.js`、`snapshot.js`、`standalone.js`、`updater.js`。
+- **弹窗侧继续细化**：
+  - `src/features/archive.js` 从 `settings.js` 拆出独立维护；
+  - 新增 `src/features/group-jump.js`（分组快捷目录与全部收起/展开）、`src/features/views.js` 补全 `initViews({ render })`；
+  - `renderEpoch` / `bumpRenderEpoch` 迁入 `src/core/store.js`，解除 `multi-select` / `close-batch` 与 `render.js` 的反向依赖；
+  - 当前 `src/features/` 与 `src/main.js` 保持 **0 循环依赖**，且 `init*` 接线维持 **16/16 完全对齐**（`archive`, `backup`, `caret`, `clean`, `close-batch`, `dnd`, `group-edit`, `group-jump`, `media`, `nav`, `render`, `search`, `settings`, `undo`, `updater`, `views`）。

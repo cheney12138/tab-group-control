@@ -1,16 +1,16 @@
-// features/settings.js: 设置面板组件(面板骨架 + 主题/开关 + 归档 pane)
+// features/settings.js: 设置面板组件(面板骨架 + 主题/开关)
 // 与 main 的边界: 通过 initSettings(actions) 注入运行期依赖(render/refreshData/
-// focusInput/getSettings/saveSettings/cleanStale/getAllTabs/afterRestore)——
+// focusInput/getSettings/saveSettings/cleanStale)——
 // 模块 import 阶段 main 的函数尚未就位,所以元素引用与监听注册全部收进
 // initSettings,顶层只留纯函数定义
 import { showToast, positionTabSlider } from '../core/dom.js';
-import { relativeTime } from '../core/format.js';
-import { themeAssets } from '../core/colors.js';
-import { recentlyRestoredTabs } from '../core/store.js';
+import { THEME_ASSETS } from '../core/colors.js';
+import { normalizeSplitDomain, inferSplitDomainsFromRules } from '../../rules-match.js';
 import { loadRulesForEdit } from './rules.js';
 import { refreshBackupStatus } from './backup.js';
 import { refreshUpdateStatus } from './updater.js';
 import { getEnabledViews, setViewVisible } from './views.js';
+import { renderArchivedList, clearArchiveUnread } from './archive.js';
 
 let actions = null;          // initSettings 注入的 main 侧能力
 let settingsBtn = null;      // 以下元素引用在 initSettings 内赋值
@@ -86,6 +86,15 @@ function syncViewToggleSwitches() {
 function openSettingsPanel() {
   if (settingsPanel.classList.contains('open')) return;
   settingsPanel.classList.add('open');
+  if (document.activeElement && !settingsPanel.contains(document.activeElement)) {
+    document.activeElement.blur?.();
+  }
+  if (!settingsPanel.hasAttribute('tabindex')) settingsPanel.setAttribute('tabindex', '-1');
+  requestAnimationFrame(() => {
+    if (settingsPanel.classList.contains('open') && !settingsPanel.contains(document.activeElement)) {
+      settingsPanel.focus({ preventScroll: true });
+    }
+  });
   // 打开过一次设置面板后，齿轮小圆点立即消失，持久化已读，不常驻
   clearArchiveUnread();
   loadRulesForEdit();
@@ -102,7 +111,7 @@ function openSettingsPanel() {
   }
   // 每次点开设置面板都重算一次「上次导出 / 有未导出变更」——
   // 配置可能在面板关着时被自动分组 / 右键菜单改过
-  refreshBackupStatus().catch(() => {});
+  refreshBackupStatus({ checkBridge: true }).catch(() => {});
   refreshUpdateStatus().catch(() => {});
   requestAnimationFrame(() => positionTabSlider(document.querySelector('.settings-tabs')));
 }
@@ -151,23 +160,18 @@ function markActiveSwatch(el) {
   document.querySelectorAll('.accent-swatch').forEach(x => x.classList.toggle('active', x === el));
 }
 
-// 固定突出色: 只有 linear 允许用户自选, 其余主题各锁一个设计好的唯一色
-// (ink = 目前选的"玫红"档, sky = 天空蓝)
-const FIXED_ACCENT = { ink: 'rose', sky: 'blue' };
-
 function applyThemeAccent(theme) {
   const row = document.getElementById('accentRow');
-  if (theme !== 'linear') {
-    // 非 linear: 锁死设计色 + 隐藏整行"突出色"设置(本身只有一个色, 没有可选项)
+  const fixed = (THEME_ASSETS[theme] || THEME_ASSETS.linear).fixedAccent;
+  if (fixed) {
+    // 主题资产表声明了 fixedAccent: 锁死设计色 + 隐藏整行"突出色"设置(本身只有一个色, 没有可选项)
     if (row) row.style.display = 'none';
-    const fixed = FIXED_ACCENT[theme];
-    if (fixed) document.documentElement.dataset.accent = fixed;
-    else delete document.documentElement.dataset.accent;
+    document.documentElement.dataset.accent = fixed;
     markActiveSwatch(null);
     return;
   }
   if (row) row.style.display = '';
-  // linear: 保留用户自选(回落全局旧键再回落 blue)
+  // 未锁突出色(如 linear): 保留用户自选(回落全局旧键再回落 blue)
   const savedAccent = localStorage.getItem('tgs-accent-linear') ||
                       localStorage.getItem('tgs-accent') || 'blue';
   document.documentElement.dataset.accent = savedAccent;
@@ -285,366 +289,7 @@ async function loadOthersGroupSwitch() {
     optOthersGroup.checked = true;
   }
 }
-// ---- 分组归档 (Stash & Restore) 数据模型 ----
-// 存储于 chrome.storage.local: archivedGroups 数组
-// 结构: [{ id, title, color, archivedAt, tabs: [{ title, url, favIconUrl }] }]
-export function updateSettingsBadge(count, showDot = null) {
-  if (!settingsBtn) return; // initSettings 前的早到调用防御
-  if (showDot !== null) {
-    settingsBtn.classList.toggle('has-archive', !!showDot);
-  }
-  const pill = document.getElementById('archivePill');
-  if (pill) {
-    pill.textContent = count;
-    pill.style.display = count > 0 ? 'inline-block' : 'none';
-  }
-}
 
-async function markArchiveUnread() {
-  if (!settingsBtn) return;
-  settingsBtn.classList.add('has-archive');
-  await chrome.storage.local.set({ hasArchiveUnread: true }).catch(() => {});
-}
-
-async function clearArchiveUnread() {
-  if (!settingsBtn) return;
-  settingsBtn.classList.remove('has-archive');
-  await chrome.storage.local.set({ hasArchiveUnread: false }).catch(() => {});
-}
-
-async function getArchivedGroups() {
-  try {
-    const data = await chrome.storage.local.get('archivedGroups');
-    return Array.isArray(data?.archivedGroups) ? data.archivedGroups : [];
-  } catch (e) {
-    console.error('读取归档数据失败:', e);
-    return [];
-  }
-}
-
-async function setArchivedGroups(list) {
-  try {
-    await chrome.storage.local.set({ archivedGroups: list });
-    updateSettingsBadge(list.length);
-  } catch (e) {
-    console.error('保存归档数据失败:', e);
-  }
-}
-
-async function addArchivedGroup({ title, color, tabs }) {
-  const list = await getArchivedGroups();
-  const newArchive = {
-    id: `arch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    title: title || '未命名分组',
-    color: color || 'grey',
-    archivedAt: Date.now(),
-    tabs: (tabs || []).map(t => ({
-      title: t.title || t.url || '未命名页面',
-      url: t.url,
-      favIconUrl: t.favIconUrl || ''
-    }))
-  };
-  const updated = [newArchive, ...list];
-  await setArchivedGroups(updated);
-  return newArchive;
-}
-
-async function deleteArchivedGroup(id) {
-  const list = await getArchivedGroups();
-  const updated = list.filter(item => item.id !== id);
-  await setArchivedGroups(updated);
-  return updated;
-}
-
-// 渲染设置面板中的归档卡列表
-async function renderArchivedList() {
-  const container = document.getElementById('archivedList');
-  if (!container) return;
-  const list = await getArchivedGroups();
-  container.innerHTML = '';
-  if (!list.length) {
-    container.innerHTML = '<div style="padding:24px 0;text-align:center;font-size:12px;color:var(--text-3)">暂无已归档分组</div>';
-    return;
-  }
-
-  const assets = themeAssets();
-
-  list.forEach(item => {
-    const card = document.createElement('div');
-    card.className = 'archive-card';
-    card.dataset.id = item.id;
-
-    const groupColor = assets.groupColors[item.color] || assets.groupColors.grey;
-
-    // 头部行
-    const header = document.createElement('div');
-    header.className = 'archive-card-header';
-    header.title = '点击展开/折叠标签详情';
-
-    const left = document.createElement('div');
-    left.className = 'archive-card-left';
-
-    const dot = document.createElement('span');
-    dot.className = 'archive-dot';
-    // 左侧点的"晕染"由主题自备(ink 墨点 / sky 晴空光晕); 没备的主题就是纯色圆点
-    if (assets.blotSvg) {
-      dot.style.setProperty('--archive-blot', `url("${assets.blotSvg(groupColor)}")`);
-    } else {
-      dot.style.background = groupColor;
-    }
-
-    const name = document.createElement('span');
-    name.className = 'archive-card-name';
-    name.textContent = item.title;
-
-    const meta = document.createElement('span');
-    meta.className = 'archive-card-meta';
-    const timeStr = relativeTime(item.archivedAt) || '刚刚';
-    meta.textContent = `${item.tabs?.length || 0} 个标签 · ${timeStr}归档`;
-
-    left.appendChild(dot);
-    left.appendChild(name);
-    left.appendChild(meta);
-
-    const actions = document.createElement('div');
-    actions.className = 'archive-card-actions';
-
-    const delBtn = document.createElement('button');
-    delBtn.className = 'btn-archive-del';
-    delBtn.title = '删除此存档';
-    delBtn.textContent = '×';
-    delBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await deleteArchivedGroup(item.id);
-      showToast(`已删除归档「${item.title}」`);
-      renderArchivedList();
-    });
-
-    const restoreBtn = document.createElement('button');
-    restoreBtn.className = 'btn-restore-archive';
-    restoreBtn.textContent = '重新打开';
-    restoreBtn.title = `重新打开「${item.title}」的标签并归组`;
-    restoreBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await restoreArchivedGroupAction(item);
-    });
-
-    actions.appendChild(restoreBtn);
-    actions.appendChild(delBtn);
-    header.appendChild(left);
-    header.appendChild(actions);
-
-    // 展开预览区
-    const preview = document.createElement('div');
-    preview.className = 'archive-tabs-preview';
-    (item.tabs || []).forEach(t => {
-      const line = document.createElement('div');
-      line.className = 'archive-tab-line';
-      line.title = `${t.title}\n${t.url}`;
-      line.textContent = t.title || t.url;
-      preview.appendChild(line);
-    });
-
-    header.addEventListener('click', () => {
-      card.classList.toggle('expanded');
-    });
-
-    card.appendChild(header);
-    card.appendChild(preview);
-    container.appendChild(card);
-  });
-}
-
-// 重新打开归档卡: 批量创建标签 -> 归入原生分组 -> 核销/焚卡 -> 关闭设置面板 -> 刷新列表
-async function restoreArchivedGroupAction(item) {
-  if (!item || !Array.isArray(item.tabs) || !item.tabs.length) {
-    showToast('该归档卡没有可打开的标签');
-    return;
-  }
-
-  const win = await chrome.windows.getCurrent().catch(() => null);
-  const windowId = win?.id;
-  const newTabIds = [];
-  const failedTabs = [];
-
-  for (const t of item.tabs) {
-    if (!t.url) continue;
-    try {
-      const newTab = await chrome.tabs.create({
-        url: t.url,
-        active: false,
-        ...(windowId ? { windowId } : {})
-      });
-      if (newTab && newTab.id) {
-        newTabIds.push(newTab.id);
-        recentlyRestoredTabs.set(newTab.id, {
-          title: t.title || t.url,
-          url: t.url,
-          favIconUrl: t.favIconUrl || ''
-        });
-      }
-    } catch (err) {
-      console.error('重新打开标签创建失败:', err); failedTabs.push(t);
-    }
-  }
-
-  let mergedIntoExisting = false;
-  if (newTabIds.length) {
-    try {
-      const validColors = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
-      const safeColor = validColors.includes(item.color) ? item.color : 'grey';
-      const title = item.title || '未命名分组';
-      // 建组走 background 串行队列: popup 直调 API 时 query→group 间隙
-      // autoGroupTab 可能也在为同名组建组,双 miss 各建一个(重复组)。
-      // 同窗口已有同名组则由队列并入,不再新建
-      const resp = await chrome.runtime.sendMessage({
-        type: 'restore-group', title, color: safeColor, tabIds: newTabIds, windowId,
-      }).catch(() => null);
-      if (resp?.ok) {
-        mergedIntoExisting = !!resp.merged;
-      } else {
-        // worker 异常兜底: 直调建组(竞态概率低,总好过打开的标签散着)
-        if (resp && !resp.ok) console.error('队列建组失败,转直调:', resp.error);
-        // 同样不能用 query({ title }) —— tabGroups.query 的 title 是通配匹配
-        // (? / * 有语义), 组名「任务?」会误配到「任务1」。取本窗口全量再精确比名字
-        const windowGroups = await chrome.tabGroups
-          .query(windowId ? { windowId } : {})
-          .catch(() => []);
-        const dupGroups = (windowGroups || []).filter(g => (g.title || '') === title);
-        if (dupGroups.length) {
-          mergedIntoExisting = true;
-          await chrome.tabs.group({ tabIds: newTabIds, groupId: dupGroups[0].id });
-        } else {
-          const gid = await chrome.tabs.group({
-            tabIds: newTabIds,
-            ...(windowId ? { createProperties: { windowId } } : {})
-          });
-          await chrome.tabGroups.update(gid, { title, color: safeColor });
-        }
-      }
-      // 仅对非规则组(如自定义项目组)写入人工干预标记: 重新打开且落在已有规则组下的标签不计入白名单
-      const storedRules = await chrome.storage.local.get('groupRules');
-      const rules = (storedRules?.groupRules && typeof storedRules.groupRules === 'object') ? storedRules.groupRules : {};
-      const isRuleGroup = item.title && Object.prototype.hasOwnProperty.call(rules, item.title);
-      if (!isRuleGroup) {
-        const stored = await chrome.storage.local.get('manualTabIds');
-        const set = new Set(Array.isArray(stored?.manualTabIds) ? stored.manualTabIds : []);
-        for (const id of newTabIds) set.add(id);
-        await chrome.storage.local.set({ manualTabIds: [...set] });
-      }
-    } catch (err) {
-      console.error('重新打开归组失败:', err);
-    }
-  }
-
-  // 焚卡前提 = 全部重新打开成功(ADR-0001): 部分失败只核销已打开的标签,
-  // 失败的留在卡里可随时再来——无条件焚卡等于把失败部分静默销毁
-  const failedSet = new Set(failedTabs);
-  const remainingTabs = item.tabs.filter(t => t.url && failedSet.has(t));
-  if (remainingTabs.length) {
-    const list = await getArchivedGroups();
-    await setArchivedGroups(list.map(x => x.id === item.id ? { ...x, tabs: remainingTabs } : x));
-  } else {
-    await deleteArchivedGroup(item.id);
-  }
-
-  // 关闭设置面板
-  closeSettingsPanel();
-
-  showToast(failedTabs.length
-    ? `已重新打开 ${newTabIds.length} 个标签,${failedTabs.length} 个失败保留在归档卡中`
-    : `已重新打开「${item.title}」(${newTabIds.length} 个标签)${mergedIntoExisting ? ',已并入现有同名组' : ''}`);
-  await actions.refreshData({ forceFresh: true });
-
-  // 展开目标分组 + 渲染 + 定位高亮(折叠状态/列表光标是 main 侧状态,交回 main)
-  const restoredGroup = actions.getAllTabs().find(x => newTabIds.includes(x.tab.id))?.group;
-  actions.afterRestore(restoredGroup, newTabIds);
-
-  // 页面加载定型后清理临时内存映射
-  setTimeout(() => {
-    for (const id of newTabIds) recentlyRestoredTabs.delete(id);
-  }, 8000);
-}
-
-// 触发归档动作: 存入 storage -> 关闭标签栏中的对应标签 -> 提示并刷新列表
-export async function archiveGroupAction(group) {
-  if (!group || !group.id) return;
-
-  // **实时查 Chrome, 不信面板快照**: actions.getAllTabs() 是 1s 追帧的派生数据,
-  // 刚拖进/刚新建的标签可能还不在里面 ⇒ 归档卡会漏标签(标签被关掉却没人记得它)。
-  // 归档的承诺是"留存", 漏一条就是真的丢一条。
-  let live = null;
-  try {
-    live = await chrome.tabs.query({ groupId: group.id });
-  } catch (e) {
-    live = null; // 回退到快照(见下)
-  }
-
-  let tabsToSave;
-  let tabIdsToRemove = [];
-
-  if (Array.isArray(live)) {
-    // lastAccessed 倒序(= 最近用过的排前, 与行内"代表标签"同一把尺子);
-    // 同 URL 副本拍平成一条 —— 归档卡是"这一类页面"的清单, 不是份数台账
-    const ordered = live
-      .filter(t => !!t.url)
-      .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
-    const seenUrl = new Set();
-    tabsToSave = [];
-    for (const t of ordered) {
-      if (seenUrl.has(t.url)) continue;
-      seenUrl.add(t.url);
-      tabsToSave.push({
-        title: t.title || t.url || '未命名页面',
-        url: t.url,
-        favIconUrl: t.favIconUrl || ''
-      });
-    }
-    // 关闭靶子 = 该组**全部**实时成员(不只快照里那几条), 否则会留下一篇没被归档的散标签
-    tabIdsToRemove = live.map(t => t.id).filter(id => id > 0);
-  } else {
-    // worker/API 异常时的快照兜底: 保持旧语义(代表标签 + 同组副本)
-    const targetTabs = actions.getAllTabs().filter(x => x.group && x.group.id === group.id);
-    if (!targetTabs.length) return;
-    tabsToSave = targetTabs.map(x => ({
-      title: x.tab.title || x.tab.url || '未命名页面',
-      url: x.tab.url,
-      favIconUrl: x.tab.favIconUrl || ''
-    }));
-    for (const x of targetTabs) {
-      if (x.tab && x.tab.id > 0) tabIdsToRemove.push(x.tab.id);
-      if (x.duplicates && x.duplicates.length) {
-        tabIdsToRemove.push(...x.duplicates.filter(id => id > 0));
-      }
-    }
-  }
-
-  if (!tabsToSave.length) return;
-
-  await addArchivedGroup({
-    title: group.title || '未命名分组',
-    color: group.color || 'grey',
-    tabs: tabsToSave
-  });
-
-  // 必须在关闭标签之前写入未读标记: 若当前激活标签在被关列表中,
-  // chrome.tabs.remove 会导致 Chrome 瞬间关闭 popup 进程, 延后写入会导致未读标记丢失
-  await markArchiveUnread();
-
-  if (tabIdsToRemove.length) {
-    await chrome.tabs.remove(tabIdsToRemove).catch(e => console.error('关闭已归档标签失败:', e));
-    const stored = await chrome.storage.local.get('manualTabIds');
-    if (Array.isArray(stored?.manualTabIds)) {
-      const set = new Set(stored.manualTabIds);
-      for (const id of tabIdsToRemove) set.delete(id);
-      await chrome.storage.local.set({ manualTabIds: [...set] });
-    }
-  }
-
-  showToast(`已归档「${group.title || '分组'}」（${tabsToSave.length} 个标签），可在设置「已归档」中重新打开`);
-  await actions.refreshData({ forceFresh: true });
-  actions.render();
-}
 // ---- 初始化: 元素引用 + 全部监听注册(main 启动时调用一次) ----
 export function initSettings(injected) {
   actions = injected;

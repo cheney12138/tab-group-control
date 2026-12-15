@@ -4,17 +4,13 @@
 //     ③ 单独撤销中间一条: 只恢复那一个, 栈剩 2, 角标 +2
 //     ④ 再点角标收起列表; 「撤销全部」恢复剩余 2 个
 //     ⑤ 倒计时窗口后整条消失
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-usb-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-usb', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 const INIT = () => {
   localStorage.setItem('tgs-theme', 'linear');
@@ -152,6 +148,8 @@ chk('[4] 剩余 2 个全部恢复(共 4 个标签)', finalTabs.length === 4, `ta
 const bannerGone = await p.evaluate(() => !document.querySelector('.push-banner'));
 chk('[4] 撤销全部后条目消失', bannerGone === true);
 
-await ctx.close();
+} finally {
+  await cleanup();
+}
 console.log(`\n结果: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

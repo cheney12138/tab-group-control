@@ -5,17 +5,13 @@
 //     ④ 键盘 → 收起: 同一套动画(.closing 在跑), ← 展开: .expanding 在跑
 //     ⑤ 收起状态先落地: 动画期间再点一次 = 反向(展开), 不读旧状态
 //     ⑥ 减弱动态效果: 不演, 直接重绘
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-gct-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-gct', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 const INIT = ({ reduceMotion = false, forceMotion = false } = {}) => {
   localStorage.removeItem('tgs-collapsed'); // 场景隔离: 别继承上一场景的折叠状态
@@ -245,6 +241,8 @@ const moveCursorTo = async (p, tabId) => {
   await p.close();
 }
 
-await ctx.close();
+} finally {
+  await cleanup();
+}
 console.log(`\n结果: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

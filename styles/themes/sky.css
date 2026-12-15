@@ -1,0 +1,329 @@
+/* ============================================================
+ * 新增主题: 蓝天颗粒 (data-theme="sky")
+ * 纯视觉换肤,严格限定在 [data-theme="sky"] 命名空间下,不影响其他主题
+ * 双色纪律: 天蓝(#2B50A5→#688AD3) + 云白(#E4EAF7 / #F2F5FC), 纯白仅给天空线稿与顶栏文字
+ * ============================================================ */
+:root[data-theme="sky"] {
+  color-scheme: light;
+
+  --sky-deep: #2B50A5;
+  --sky-mid: #3E64B9;
+  --sky-light: #688AD3;
+  --sky-cloud: #E4EAF7;
+  --sky-cloud-hi: #F2F5FC;
+
+  --sky-dissolve: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='480' height='160' viewBox='0 0 480 160' preserveAspectRatio='none'><defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='-60' x2='0' y2='200'><stop offset='0' stop-color='white'/><stop offset='0.63' stop-color='white'/><stop offset='0.755' stop-color='white' stop-opacity='0'/><stop offset='1' stop-color='white' stop-opacity='0'/></linearGradient><filter id='n' x='-40%' y='-60%' width='180%' height='240%'><feTurbulence type='fractalNoise' baseFrequency='0.010 0.09' numOctaves='2' result='t'/><feDisplacementMap in='SourceGraphic' in2='t' scale='20' xChannelSelector='R' yChannelSelector='G'/></filter></defs><rect x='-60' y='-60' width='600' height='260' fill='url(%23g)' filter='url(%23n)'/></svg>");
+
+  --bg: var(--sky-cloud);
+  --surface: var(--sky-cloud-hi);
+  --fill: rgba(31, 52, 110, 0.055);
+  --fill-2: rgba(31, 52, 110, 0.095);
+
+  --text: #16224A;
+  --text-2: #46538A;
+  --text-3: #6C7AA6;
+  --placeholder: rgba(22, 34, 74, 0.42);
+  --border-subtle: rgba(31, 52, 110, 0.08);
+  --hairline: rgba(31, 52, 110, 0.12);
+  --border-strong: rgba(31, 52, 110, 0.20);
+  --header-line: transparent;
+  --hover: rgba(31, 52, 110, 0.05);
+
+  --accent: #3D63BE;
+  --accent-hi: #2E4FA6;
+  --on-accent: #F2F5FC;
+  --knob-bg: #F2F5FC;
+  --tint: color-mix(in srgb, var(--accent) 11%, transparent);
+  --tint-2: color-mix(in srgb, var(--accent) 18%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 28%, transparent);
+  /* 云端选中态: 浮起的最亮云面 + 蓝调发丝边 + 顶部柔云高光 */
+  --active-bg: var(--sky-cloud-hi);
+  --active-shadow: inset 0 0 0 1px rgba(43, 80, 165, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.78), 0 1px 4px rgba(43, 80, 165, 0.07);
+  --multi-active-bg: color-mix(in srgb, var(--accent) 12%, var(--sky-cloud-hi));
+
+  --header-bg: var(--sky-cloud);
+  --header-hover: rgba(31, 52, 110, 0.05);
+  --plate-bg: var(--sky-mid);
+  --search-bg: var(--sky-cloud-hi);
+  --search-bg-focus: #F7F9FE;
+  --pop-bg: var(--sky-cloud-hi);
+  --scrollbar: rgba(31, 52, 110, 0.16);
+  --scrollbar-hover: rgba(31, 52, 110, 0.30);
+
+  --danger: #B84256;
+  --danger-solid: #B84256;
+  --danger-bg: rgba(184, 66, 86, 0.10);
+  --amber: #A87036;
+  --seg-active: var(--sky-cloud-hi);
+  --seg-shadow: 0 1px 2px rgba(43, 80, 165, 0.10);
+  --shadow-pop: 0 0 0 1px rgba(31, 52, 110, 0.08), 0 6px 20px rgba(43, 80, 165, 0.14);
+  --dot-ring: rgba(31, 52, 110, 0.09);
+  --btn-2: #46538A;
+  --media-btn-bg: var(--sky-cloud-hi);
+  --media-btn-shadow: 0 1px 3px rgba(43, 80, 165, 0.15);
+  --push-shadow: 0 0 0 1px rgba(31, 52, 110, 0.08), 0 6px 18px rgba(43, 80, 165, 0.14);
+  --card-shadow: 0 1px 2px rgba(43, 80, 165, 0.06);
+  --card-shadow-hover: 0 2px 6px rgba(43, 80, 165, 0.10);
+
+  --tag-hot-c: #36457A;    --tag-hot-bg: rgba(31, 52, 110, 0.08);
+  --tag-info-c: #3D63BE;   --tag-info-bg: rgba(61, 99, 190, 0.11);
+  --tag-mid-c: #6C7AA6;    --tag-mid-bg: rgba(31, 52, 110, 0.06);
+  --tag-stale-c: #A87036;  --tag-stale-bg: rgba(168, 112, 54, 0.12);
+  --tag-zombie-c: #B84256; --tag-zombie-bg: rgba(184, 66, 86, 0.10);
+  --sleep-c: #5B5FC7;
+
+  --r-xs: 8px; --r-sm: 10px; --r-md: 14px; --r-lg: 16px;
+}
+
+:root[data-theme="sky"][data-accent="blue"]   { --accent: #3D63BE; --accent-hi: #2E4FA6; }
+:root[data-theme="sky"][data-accent="cyan"]   { --accent: #3E86B5; --accent-hi: #2F6E9C; }
+:root[data-theme="sky"][data-accent="green"]  { --accent: #3E8A6B; --accent-hi: #2F7256; }
+:root[data-theme="sky"][data-accent="orange"] { --accent: #C47A3C; --accent-hi: #A9632C; }
+:root[data-theme="sky"][data-accent="rose"]   { --accent: #C05A78; --accent-hi: #A34763; }
+
+html[data-theme="sky"] .tgs-ico { stroke-width: 1.6; }
+html[data-theme="sky"] .tgs-ico .ico-linear { display: none; }
+html[data-theme="sky"] .tgs-ico .ico-sky { display: inline; }
+
+/* ---- 资产 1: 天空带 = 一整层会「溶进云里」的天空 ---- */
+html[data-theme="sky"] .search-plate {
+  background: transparent;
+  padding-bottom: 34px;
+}
+html[data-theme="sky"] .search-plate::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--grain),
+                    radial-gradient(130% 150% at 80% -25%, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 62%),
+                    linear-gradient(135deg, var(--sky-deep) 0%, var(--sky-mid) 46%, #4C71C6 100%);
+  background-size: 160px 160px, auto, auto;
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-blend-mode: overlay, normal, normal;
+  -webkit-mask-image: var(--sky-dissolve);
+  mask-image: var(--sky-dissolve);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%;
+  pointer-events: none;
+}
+html[data-theme="sky"] #results {
+  margin-top: -18px;
+}
+
+/* 天空上的文字/线稿反白: 提升未选中 Tab 在右侧浅蓝天区的可读性 */
+html[data-theme="sky"] .view-tab {
+  color: rgba(255, 255, 255, 0.84);
+  text-shadow: 0 1px 2px rgba(22, 40, 90, 0.28);
+}
+html[data-theme="sky"] .view-tab:hover,
+html[data-theme="sky"] .view-tab.active { color: #FFFFFF; }
+html[data-theme="sky"] .view-tabs .tab-slider {
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(22, 40, 90, 0.25);
+}
+html[data-theme="sky"] .vt-tool-btn {
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 1px 2px rgba(22, 40, 90, 0.24);
+}
+html[data-theme="sky"] .vt-tool-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+}
+html[data-theme="sky"] .vt-tool-btn.open,
+html[data-theme="sky"] .vt-collapse-btn.is-all-collapsed {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+html[data-theme="sky"] .search-wrap {
+  background: var(--search-bg);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 2px 10px rgba(22, 40, 90, 0.16);
+}
+html[data-theme="sky"] .search-wrap:focus-within {
+  background: var(--search-bg-focus);
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 3px 14px rgba(22, 40, 90, 0.22);
+}
+
+/* ---- 资产 3: 连续单笔手绘云缘分隔线(修复 44px 平铺断裂成虚线的硬伤) ---- */
+html[data-theme="sky"] .group-header::before {
+  height: 3px;
+  top: -8px;
+  background: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='440' height='4' viewBox='0 0 440 4' preserveAspectRatio='none'><path d='M0 2.2 C 55 1.1, 110 2.9, 165 1.9 C 220 0.9, 275 3.0, 330 2.0 C 375 1.2, 410 2.4, 440 1.9' stroke='%233D63BE' stroke-width='1.1' fill='none' stroke-linecap='round' opacity='0.34'/></svg>");
+  background-repeat: no-repeat;
+  background-size: 100% 3px;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
+}
+
+/* ---- 资产 4: 胶片颗粒(全图签名) ---- */
+html[data-theme="sky"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: var(--grain);
+  background-size: 160px 160px;
+  opacity: 0.16;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  z-index: 999;
+}
+
+/* 双色纪律: sky 下重复标签角标走天空深蓝，不让亮橙戳破蓝白世界 */
+html[data-theme="sky"] .dup-badge {
+  background: var(--sky-deep);
+  color: var(--sky-cloud-hi);
+  border-color: var(--sky-cloud);
+  border-radius: 6px;
+}
+html[data-theme="sky"] .group-dup {
+  height: 18px;
+  line-height: 18px;
+  padding: 0 7px;
+  border-radius: var(--r-xs);
+  letter-spacing: 0.02em;
+}
+html[data-theme="sky"] .last-used.current {
+  border-radius: 6px;
+}
+html[data-theme="sky"] .tab-item:has(.copy-badge) .tab-info { --copy-mask-end: 126px; } /* 36 + 102 - 12 */
+html[data-theme="sky"] .copy-badge {
+  border-radius: 12px;
+  padding: 4px 12px;
+  box-shadow: 0 2px 10px rgba(31, 52, 110, 0.12),
+              0 1px 3px rgba(31, 52, 110, 0.08),
+              inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  letter-spacing: 0.01em;
+}
+html[data-theme="sky"] .copy-badge svg {
+  width: 12px;
+  height: 12px;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+/* sky 共享组件云白蓝边精修(ADR-0003 反向义务全量补齐) */
+html[data-theme="sky"] .ctx-menu,
+html[data-theme="sky"] .push-banner,
+html[data-theme="sky"] .drag-hint,
+html[data-theme="sky"] .multi-hint,
+html[data-theme="sky"] .group-pop,
+html[data-theme="sky"] .ge-card,
+html[data-theme="sky"] .tgs-modal-card,
+html[data-theme="sky"] .update-modal-card {
+  background: var(--sky-cloud-hi);
+  border-color: rgba(31, 52, 110, 0.13);
+  box-shadow: var(--shadow-pop), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+html[data-theme="sky"] .group-jump-pop {
+  background: var(--sky-cloud-hi);
+  border-color: rgba(31, 52, 110, 0.13);
+  box-shadow: var(--shadow-pop), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+html[data-theme="sky"] .gj-tile {
+  background: var(--sky-cloud);
+  border-color: rgba(31, 52, 110, 0.14);
+}
+html[data-theme="sky"] .gj-tile:not(.is-collapsed):not(.is-current) {
+  background: var(--sky-cloud-hi);
+  border-color: rgba(43, 80, 165, 0.30);
+  box-shadow: 0 1px 2px rgba(43, 80, 165, 0.08);
+}
+html[data-theme="sky"] .gj-tile:hover {
+  background: var(--sky-cloud-hi);
+  border-color: rgba(43, 80, 165, 0.32);
+}
+html[data-theme="sky"] .gj-tile.is-current {
+  background: color-mix(in srgb, var(--accent) 13%, var(--sky-cloud-hi));
+  border-color: color-mix(in srgb, var(--accent) 44%, rgba(31, 52, 110, 0.16));
+}
+html[data-theme="sky"] .update-cmd-box {
+  background: var(--sky-cloud);
+  border-color: rgba(31, 52, 110, 0.13);
+}
+html[data-theme="sky"] .backup-ver-select {
+  background: var(--sky-cloud);
+  border-color: rgba(31, 52, 110, 0.13);
+}
+html[data-theme="sky"] .update-bridge-box {
+  background: var(--sky-cloud);
+  border-color: rgba(31, 52, 110, 0.13);
+  border-radius: var(--r-md);
+}
+html[data-theme="sky"] .update-bridge-box .update-cmd-box {
+  background: var(--sky-cloud-hi);
+  border-color: rgba(31, 52, 110, 0.13);
+}
+html[data-theme="sky"] .update-disk-banner {
+  background: color-mix(in srgb, var(--accent) 11%, var(--sky-cloud));
+  border-color: color-mix(in srgb, var(--accent) 28%, rgba(31, 52, 110, 0.14));
+  border-radius: var(--r-sm);
+}
+html[data-theme="sky"] .update-bridge-dot.ready {
+  background: #3E8A6B;
+  box-shadow: 0 0 0 2px rgba(62, 138, 107, 0.20);
+}
+html[data-theme="sky"] .update-bridge-msg.is-ok {
+  color: #2F7256;
+}
+html[data-theme="sky"] .host-chip,
+html[data-theme="sky"] .host-add-input {
+  border-radius: 7px;
+  border-color: rgba(31, 52, 110, 0.13);
+}
+/* sky 全站键帽统一药丸语言(涵盖帮助卡 / 多选条 / 设置页清理快捷键) */
+html[data-theme="sky"] .kbd {
+  border-radius: 999px;
+  padding: 0 7px;
+  background: var(--fill-2);
+  font-family: var(--font-mono);
+  letter-spacing: 0.01em;
+}
+/* sky 双色纪律: 脏态保存按钮与提醒点留在本主题天蓝族，不混入土棕色 */
+html[data-theme="sky"] .rules-save-btn.dirty {
+  background: var(--sky-deep);
+  color: var(--sky-cloud-hi);
+}
+html[data-theme="sky"] .dirty-dot {
+  background: var(--sky-mid);
+}
+html[data-theme="sky"] .settings-btn.has-archive::after,
+html[data-theme="sky"] .settings-btn.has-update::after {
+  background: var(--sky-deep);
+  box-shadow: 0 0 0 1.5px var(--sky-cloud-hi);
+}
+html[data-theme="sky"] .accent-swatch[data-accent="blue"]   { background: #3D63BE; }
+html[data-theme="sky"] .accent-swatch[data-accent="cyan"]   { background: #3E86B5; }
+html[data-theme="sky"] .accent-swatch[data-accent="green"]  { background: #3E8A6B; }
+html[data-theme="sky"] .accent-swatch[data-accent="orange"] { background: #C47A3C; }
+html[data-theme="sky"] .accent-swatch[data-accent="rose"]   { background: #C05A78; }
+
+/* ---- 资产: 归档卡片左侧点 = 「云朵群」 ---- */
+html[data-theme="sky"] .archive-dot {
+  width: 12px !important;
+  height: 12px !important;
+  background: transparent !important;
+  position: relative !important;
+  flex-shrink: 0;
+  margin-right: 3px;
+}
+html[data-theme="sky"] .archive-dot::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  background-image: var(--archive-blot);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.97;
+}
+/* 嵌套圆角守恒: 外槽 10px - 内边距 2px = 内项 8px */
+html[data-theme="sky"] .update-os-tabs {
+  border-radius: 10px;
+}
+html[data-theme="sky"] .update-os-tab {
+  border-radius: 8px;
+}

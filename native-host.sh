@@ -17,6 +17,14 @@ load_updater_env() {
   local env_file="${TARGET_DIR}/.tgs-updater-env"
   [[ -f "$env_file" ]] || return 0
 
+  local had_process_proxy=0 loaded_proxy_from_file=0 pvar
+  for pvar in HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; do
+    if [[ -n "${!pvar:-}" ]]; then
+      had_process_proxy=1
+      break
+    fi
+  done
+
   local line key val first_ch last_ch
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
@@ -37,6 +45,10 @@ load_updater_env() {
         ;;
     esac
 
+    if [[ -n "${!key:-}" ]]; then
+      continue
+    fi
+
     if [[ ${#val} -ge 2 ]]; then
       first_ch="${val:0:1}"
       last_ch="${val: -1}"
@@ -46,7 +58,16 @@ load_updater_env() {
     fi
 
     export "${key}=${val}"
+    case "$key" in
+      HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|http_proxy|https_proxy|all_proxy)
+        [[ -n "$val" ]] && loaded_proxy_from_file=1
+        ;;
+    esac
   done < "$env_file"
+
+  if [[ "$had_process_proxy" -eq 0 && "$loaded_proxy_from_file" -eq 1 ]]; then
+    export TGS_PROXY_FROM_ENV_FILE=1
+  fi
 }
 
 load_updater_env
@@ -55,7 +76,7 @@ load_updater_env
 RUNTIME_KIND=""
 RUNTIME_BIN=""
 
-select_runtime() {
+_select_python3() {
   local cand
   for cand in "/opt/homebrew/bin/python3" "/usr/local/bin/python3" "$(command -v python3 2>/dev/null || true)"; do
     [[ -n "$cand" && -x "$cand" ]] || continue
@@ -66,14 +87,22 @@ select_runtime() {
     RUNTIME_BIN="$cand"
     return 0
   done
+  return 1
+}
 
+_select_node() {
+  local cand
   for cand in "/opt/homebrew/bin/node" "/usr/local/bin/node" "$(command -v node 2>/dev/null || true)"; do
     [[ -n "$cand" && -x "$cand" ]] || continue
     RUNTIME_KIND="node"
     RUNTIME_BIN="$cand"
     return 0
   done
+  return 1
+}
 
+_select_perl() {
+  local cand
   for cand in "/usr/bin/perl" "$(command -v perl 2>/dev/null || true)"; do
     [[ -n "$cand" && -x "$cand" ]] || continue
     if "$cand" -MJSON::PP -e "1" >/dev/null 2>&1; then
@@ -82,8 +111,24 @@ select_runtime() {
       return 0
     fi
   done
-
   return 1
+}
+
+select_runtime() {
+  if [[ -n "$RUNTIME_KIND" ]]; then
+    return 0
+  fi
+  if [[ -n "${TGS_RUNTIME:-}" ]]; then
+    case "$TGS_RUNTIME" in
+      python3) _select_python3 ;;
+      node) _select_node ;;
+      perl) _select_perl ;;
+      *) return 1 ;;
+    esac
+    return $?
+  fi
+
+  _select_python3 || _select_node || _select_perl
 }
 
 if ! select_runtime; then
@@ -101,7 +146,7 @@ import sys
 import tempfile
 
 MAX_MSG_BYTES = 524288
-MAX_BACKUP_READ_BYTES = 450000
+MAX_BACKUP_READ_BYTES = 850000
 MAX_HISTORY_ENTRIES = 50
 BACKUP_FILENAME = "tab_group_rule_bak.json"
 RULES_FILENAME = "tab-group-rules.json"
@@ -500,13 +545,14 @@ while True:
   node)
     exec "$RUNTIME_BIN" -e '
 "use strict";
+const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
 const MAX_MSG_BYTES = 524288;
-const MAX_BACKUP_READ_BYTES = 450000;
+const MAX_BACKUP_READ_BYTES = 850000;
 const MAX_HISTORY_ENTRIES = 50;
 const BACKUP_FILENAME = "tab_group_rule_bak.json";
 const RULES_FILENAME = "tab-group-rules.json";
@@ -555,17 +601,44 @@ function atomicWriteUtf8(targetDir, fullPath, text) {
   fs.mkdirSync(targetDir, { recursive: true });
   const buf = Buffer.from(text, "utf8");
   const base = path.basename(fullPath);
-  const tmpPath = path.join(
-    targetDir,
-    `.${base}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}`
-  );
+  let tmpPath = "";
+  let fd = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const rand = crypto.randomBytes(6).toString("hex");
+    const candidate = path.join(targetDir, `.${base}.tmp.${process.pid}.${rand}`);
+    try {
+      fd = fs.openSync(candidate, "wx", 0o600);
+      tmpPath = candidate;
+      break;
+    } catch (err) {
+      if (err && err.code === "EEXIST" && attempt < 7) continue;
+      throw err;
+    }
+  }
   try {
-    fs.writeFileSync(tmpPath, buf);
+    let offset = 0;
+    while (offset < buf.length) {
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset, null);
+      if (written <= 0) {
+        throw new Error("写入临时文件失败");
+      }
+      offset += written;
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
     fs.renameSync(tmpPath, fullPath);
   } catch (err) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch (_) {}
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch (_) {}
+    }
+    if (tmpPath) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch (_) {}
+    }
     throw err;
   }
   return buf.length;
@@ -978,6 +1051,8 @@ use Symbol qw(gensym);
 use File::Spec;
 use File::Path qw(make_path);
 use File::Basename qw(basename);
+use File::Temp qw(tempfile);
+use IO::Handle;
 use Encode qw(decode encode);
 use B qw(svref_2object);
 
@@ -987,16 +1062,18 @@ select(STDOUT);
 $| = 1;
 
 my $MAX_MSG_BYTES = 524288;
-my $MAX_BACKUP_READ_BYTES = 450000;
+my $MAX_BACKUP_READ_BYTES = 850000;
 my $MAX_HISTORY_ENTRIES = 50;
 my $BACKUP_FILENAME = "tab_group_rule_bak.json";
 my $RULES_FILENAME = "tab-group-rules.json";
-my $TARGET_DIR = decode("UTF-8", $ENV{"TGS_TARGET_DIR"} // "");
-my $UPDATE_SH = "$TARGET_DIR/update.sh";
-my $MANIFEST_PATH = "$TARGET_DIR/manifest.json";
+my $TARGET_DIR_RAW = $ENV{"TGS_TARGET_DIR"} // "";
+my $UPDATE_SH_RAW = "$TARGET_DIR_RAW/update.sh";
+my $MANIFEST_PATH_RAW = "$TARGET_DIR_RAW/manifest.json";
+my $TARGET_DIR = decode("UTF-8", $TARGET_DIR_RAW);
 my $json = JSON::PP->new->utf8(1)->allow_nonref(0);
 my $json_canon = JSON::PP->new->utf8(1)->canonical(1)->allow_nonref(1);
-my $json_pretty = JSON::PP->new->utf8(1)->canonical(1)->indent(1)->indent_length(2)->space_after(1);
+my $json_pretty = JSON::PP->new->utf8(1)->canonical(0)->allow_nonref(1)->indent(1)->indent_length(2)->space_after(1);
+my $json_pretty_sorted = JSON::PP->new->utf8(1)->canonical(1)->indent(1)->indent_length(2)->space_after(1);
 
 sub fs_path {
   my ($p) = @_;
@@ -1020,28 +1097,30 @@ sub to_str {
   return "" . $v;
 }
 
-sub get_home_dir {
+sub get_home_dir_raw {
   my $home = $ENV{"HOME"};
   if (!defined($home) || $home eq "") {
     $home = eval { (getpwuid($<))[7] } // "";
-  } else {
-    $home = decode("UTF-8", $home);
   }
   $home =~ s{/+$}{} if defined($home) && length($home) > 1;
   return $home // "";
 }
 
+sub get_home_dir {
+  return decode("UTF-8", get_home_dir_raw());
+}
+
 sub get_backup_dir {
   my $env_dir = $ENV{"TGS_BACKUP_DIR"};
-  my $raw;
+  my $raw_bytes;
   if (defined($env_dir) && $env_dir ne "") {
-    $raw = decode("UTF-8", $env_dir);
+    $raw_bytes = $env_dir;
   } else {
-    my $home = get_home_dir();
-    $raw = $home ne "" ? "$home/Downloads" : "Downloads";
+    my $home_raw = get_home_dir_raw();
+    $raw_bytes = $home_raw ne "" ? "$home_raw/Downloads" : "Downloads";
   }
-  my $abs = File::Spec->canonpath(File::Spec->rel2abs($raw));
-  return $abs;
+  my $abs_bytes = File::Spec->canonpath(File::Spec->rel2abs($raw_bytes));
+  return decode("UTF-8", $abs_bytes);
 }
 
 sub format_display_path {
@@ -1058,11 +1137,10 @@ sub atomic_write_bytes {
   my $fs_dir = fs_path($target_dir);
   my $fs_full = fs_path($full_path);
   make_path($fs_dir) unless -d $fs_dir;
-  my $base = basename($full_path);
-  my $tmp_path = "$target_dir/.$base.tmp.$$." . int(rand(1000000));
-  my $fs_tmp = fs_path($tmp_path);
+  my $fs_base = basename($fs_full);
+  my ($fh, $fs_tmp) = tempfile(".$fs_base.tmp.XXXXXX", DIR => $fs_dir, UNLINK => 0);
   eval {
-    open(my $fh, ">:raw", $fs_tmp) or die "无法创建临时文件: $!";
+    binmode($fh, ":raw");
     my $len = length($bytes);
     my $off = 0;
     while ($off < $len) {
@@ -1070,12 +1148,16 @@ sub atomic_write_bytes {
       die "写入失败: $!" unless defined $w;
       $off += $w;
     }
+    $fh->flush;
+    eval { require POSIX; POSIX::fsync(fileno($fh)); };
     close($fh) or die "关闭失败: $!";
+    $fh = undef;
     rename($fs_tmp, $fs_full) or die "替换文件失败: $!";
     1;
   } or do {
     my $err = $@;
-    unlink($fs_tmp) if -e $fs_tmp;
+    close($fh) if defined $fh;
+    unlink($fs_tmp) if defined $fs_tmp && -e $fs_tmp;
     die $err;
   };
   return length($bytes);
@@ -1089,6 +1171,58 @@ sub read_file_bytes {
   my $raw = <$fh>;
   close($fh);
   return $raw // "";
+}
+
+sub indent_json_value {
+  my ($val, $indent_spaces) = @_;
+  my $s = $json_pretty->encode($val);
+  $s =~ s/\n\z//;
+  if ($indent_spaces > 0) {
+    my $pad = " " x $indent_spaces;
+    $s =~ s/\n/\n$pad/g;
+  }
+  return $s;
+}
+
+sub encode_ordered_pairs {
+  my ($pairs, $indent_spaces) = @_;
+  my $pad = " " x $indent_spaces;
+  my $inner_pad = " " x ($indent_spaces + 2);
+  my @lines = ("{");
+  for (my $i = 0; $i < @$pairs; $i++) {
+    my ($k, $v, $is_raw_json) = @{$pairs->[$i]};
+    my $k_json = $json_canon->encode($k);
+    my $v_json = $is_raw_json ? $v : indent_json_value($v, $indent_spaces + 2);
+    my $comma = ($i < @$pairs - 1) ? "," : "";
+    push @lines, "${inner_pad}${k_json}: ${v_json}${comma}";
+  }
+  push @lines, "${pad}}";
+  return join("\n", @lines);
+}
+
+sub encode_ordered_backup_doc {
+  my ($entry, $history_ref) = @_;
+  my @hist_blocks = ();
+  for my $item (@$history_ref) {
+    my $item_pairs = [
+      ["exportedAt", $item->{"exportedAt"}, 0],
+      ["app", $item->{"app"}, 0],
+      ["counts", $item->{"counts"}, 0],
+      ["data", $item->{"data"}, 0],
+    ];
+    push @hist_blocks, ("    " . encode_ordered_pairs($item_pairs, 4));
+  }
+  my $history_json = @hist_blocks ? ("[\n" . join(",\n", @hist_blocks) . "\n  ]") : "[]";
+  my $doc_pairs = [
+    ["format", "tgs-backup", 0],
+    ["version", 1, 0],
+    ["app", $entry->{"app"}, 0],
+    ["exportedAt", $entry->{"exportedAt"}, 0],
+    ["counts", $entry->{"counts"}, 0],
+    ["data", $entry->{"data"}, 0],
+    ["history", $history_json, 1],
+  ];
+  return encode_ordered_pairs($doc_pairs, 0) . "\n";
 }
 
 sub handle_backup_append {
@@ -1154,16 +1288,7 @@ sub handle_backup_append {
     $mode = "created";
   }
 
-  my $doc = {
-    format => "tgs-backup",
-    version => 1,
-    app => $entry->{"app"},
-    exportedAt => $entry->{"exportedAt"},
-    counts => $entry->{"counts"},
-    data => $entry->{"data"},
-    history => \@history,
-  };
-  my $out_bytes = $json_pretty->encode($doc);
+  my $out_bytes = encode_ordered_backup_doc($entry, \@history);
   $out_bytes .= "\n" unless $out_bytes =~ /\n\z/;
 
   my $written_bytes = eval { atomic_write_bytes($backup_dir, $full_path, $out_bytes) };
@@ -1277,7 +1402,7 @@ sub handle_rules_append {
     }
   }
 
-  my $out_bytes = $json_pretty->encode(\%merged);
+  my $out_bytes = $json_pretty_sorted->encode(\%merged);
   $out_bytes .= "\n" unless $out_bytes =~ /\n\z/;
 
   eval { atomic_write_bytes($backup_dir, $full_path, $out_bytes) };
@@ -1327,7 +1452,7 @@ sub run_update_sh {
   my $err_fh = gensym;
   my ($out_text, $err_text, $rc) = ("", "", 1);
   eval {
-    my $pid = open3("<&" . fileno($devnull), my $out_fh, $err_fh, "/usr/bin/env", "bash", $UPDATE_SH, @args);
+    my $pid = open3("<&" . fileno($devnull), my $out_fh, $err_fh, "/usr/bin/env", "bash", $UPDATE_SH_RAW, @args);
     local $/;
     $out_text = <$out_fh> // "";
     $err_text = <$err_fh> // "";
@@ -1356,12 +1481,12 @@ sub run_update_sh {
 sub handle_request {
   my ($req) = @_;
   return { ok => JSON::PP::false, error => "无效请求" } unless ref($req) eq "HASH";
-  return { ok => JSON::PP::false, error => "目标目录缺少 manifest.json" } unless -f $MANIFEST_PATH;
-  return { ok => JSON::PP::false, error => "目标目录缺少 update.sh" } unless -f $UPDATE_SH;
+  return { ok => JSON::PP::false, error => "目标目录缺少 manifest.json" } unless -f $MANIFEST_PATH_RAW;
+  return { ok => JSON::PP::false, error => "目标目录缺少 update.sh" } unless -f $UPDATE_SH_RAW;
 
   my $action = $req->{"action"};
   if (defined $action && $action eq "ping") {
-    my ($res, $err) = run_update_sh("--status", "--json", $TARGET_DIR);
+    my ($res, $err) = run_update_sh("--status", "--json", $TARGET_DIR_RAW);
     return { ok => JSON::PP::false, error => $err } unless defined $res;
     return { ok => JSON::PP::false, error => ($res->{"error"} // "获取状态失败") } unless $res->{"ok"};
     return {
@@ -1379,7 +1504,7 @@ sub handle_request {
     if (exists $req->{"force"} && JSON::PP::is_bool($req->{"force"}) && $req->{"force"}) {
       push @args, "--force";
     }
-    push @args, $TARGET_DIR;
+    push @args, $TARGET_DIR_RAW;
     my ($res, $err) = run_update_sh(@args);
     return { ok => JSON::PP::false, error => $err } unless defined $res;
     return { ok => JSON::PP::false, error => ($res->{"error"} // "更新失败") } unless $res->{"ok"};
@@ -1399,7 +1524,7 @@ sub handle_request {
       return { ok => JSON::PP::false, error => "无效请求: enabled 必须为布尔值" };
     }
     my $flag = $enabled ? "--auto" : "--unauto";
-    my ($res, $err) = run_update_sh($flag, "--json", $TARGET_DIR);
+    my ($res, $err) = run_update_sh($flag, "--json", $TARGET_DIR_RAW);
     return { ok => JSON::PP::false, error => $err } unless defined $res;
     return { ok => JSON::PP::false, error => ($res->{"error"} // "设置自动更新失败") } unless $res->{"ok"};
     my $ae = exists $res->{"autoEnabled"} ? $res->{"autoEnabled"} : $enabled;

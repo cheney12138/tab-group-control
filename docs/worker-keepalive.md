@@ -48,3 +48,18 @@ undefined）+ try-catch 兜底竞态；命中即 `clearInterval`——失效不�
 1. 重载扩展（background.js / content.js 都改了，**已打开的页面需要刷新**才会注入新 content.js）
 2. chrome://extensions → 本扩展 → "Service Worker" 应持续显示活跃，不再变"不活跃"
 3. 静置 5 分钟不操作浏览器 → 按 ⌘E 应秒开
+
+## 后续演进（v1.5.1+）：多层保活与冷启 IPC 消减
+
+在最初的 25s content script 心跳基础上，进一步补齐了多端兜底保活与冷启路径去阻塞：
+
+1. **多层唤醒与保活机制**：
+   - `chrome.alarms` 周期闹钟：`src/bg/snapshot.js` 通过 `ensureKeepaliveAlarm()` 注册 `KEEPALIVE_ALARM = 'tgs-sw-keepalive'`（`periodInMinutes: 0.5`），在 `onStartup` / `onInstalled` / SW 冷启时幂等建表，在 `chrome://` 或无可见网页标签时仍周期唤醒并刷新快照。
+   - `content.js` 25s 可见心跳 + 即时预热：保持 25s 间隔（带 5s 节流），并在 `visibilitychange`（切回可见）与 `window.focus` 时立即触发 `sendKeepalive()` 预热 worker。
+   - 装机/更新重注入：`onInstalled` 调用 `reinjectActiveContentScripts()`，向当前已激活的 `http(s)` 标签注入 `content.js`（脚本内 `globalThis.__tgsContentLoaded` 保证幂等）。
+2. **冷启 IPC 消减与弹窗抗阻塞**：
+   - `groupExistingTabs()`（`src/bg/groups.js`）：第一遍规则匹配直接跳过已在目标分组的标签（`curGroup?.title === hit`），并复用单轮 `chrome.tabs.query` / `chrome.tabGroups.query` 结果减少 IPC；`onStartup` 阶段延迟至 2500ms 后执行，避免抢占冷启窗口。
+   - `applyActionMode()` 幂等化（`src/bg/standalone.js`）：先查 `chrome.action.getPopup({})`，与目标一致时跳过 `setPopup`。
+   - 弹窗首帧抗挂起（`src/main.js`）：`get-snapshot` 超时收缩至 `SNAPSHOT_TIMEOUT_MS = 120`（ms），超时或 SW 未就绪时立即直查 `chrome.tabs.query` / `chrome.tabGroups.query` 渲染首帧；`openAsWindowEnabled` 转发失败时降级就地渲染而不盲目 `window.close()`。
+   - 延后非首帧探测：更新检查延后到 SW 启动 4000ms 后（`scheduleBootUpdateCheck()`），`probeBridge` 仅在打开设置面板/备份恢复弹层时触发，首帧 0 次原生桥或远端请求。
+   - 回归验证：`probes/tgs-wakeup-health.mjs`。

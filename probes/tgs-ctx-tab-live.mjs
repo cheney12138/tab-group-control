@@ -25,15 +25,9 @@
 //   · popup 页面以普通标签页形式开在**被测窗口里**(currentWindowId = 该窗口)。
 //     注意: 这个 popup 标签自身是"未分组标签", 会进"关闭本窗口未分组标签 (n)"的
 //     分母。凡涉及未分组计数的断言都按真实 query 结果比, 并在输出里注明这一份。
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const http = await import('node:http');
-const fs = await import('node:fs');
+import http from 'node:http';
+import { launchExtension } from './_lib/harness.mjs';
 
-const EXE = process.env.HOME
-  + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const TMP = `/tmp/tgs-ctx-live-${Date.now()}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── 0. 本机页面服务(给规则引擎用: 规则按 host 匹配, data: URL 永远不命中) ──
@@ -48,21 +42,14 @@ const H = `http://127.0.0.1:${PORT}`;   // 命中规则的主机
 const H2 = `http://localhost:${PORT}`;  // 不命中规则的主机(落 Others)
 
 // ── 1. 启动真扩展(headless: 无桌面窗口) ──
-const ctx = await chromium.launchPersistentContext(TMP, {
-  executablePath: EXE,
-  viewport: null,
+const { ctx, sw, id: EXT_ID, cleanup } = await launchExtension({
+  prefix: 'tgs-ctx-live',
   headless: true,
-  args: [
-    '--headless=new', // 显式 new headless: 无头模式加载 MV3 扩展
-    `--disable-extensions-except=${REPO}`,
-    `--load-extension=${REPO}`,
-    '--no-first-run',
-  ],
+  timeout: 30000,
 });
 ctx.setDefaultTimeout(8000);
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 30000 });
-const EXT_ID = new URL(sw.url()).host;
 console.log(`扩展已加载: ${EXT_ID}  (headless, 本机服务 ${H})`);
+try {
 
 // ── 2. 记账 ──
 let pass = 0; let fail = 0;
@@ -1237,9 +1224,10 @@ await guard('5.4 行菜单归档', async () => {
 // ═══════════════════════════════════════════════════════════════════════════
 // 收尾
 // ═══════════════════════════════════════════════════════════════════════════
-server.close();
-await ctx.close().catch(() => {});
-try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) { /* 忽略 */ }
+} finally {
+  server.close();
+  await cleanup();
+}
 
 console.log('\n════════════════ 汇总 ════════════════');
 console.log(`总通过: ${pass}   总失败: ${fail}`);

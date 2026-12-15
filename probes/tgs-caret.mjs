@@ -4,17 +4,13 @@
 //   ③ 打字期间不闪, 停手 420ms 后挂 .blink
 //   ④ 换位置是补间滑行: 中间帧存在非端点 x(顿跳只会有 2 个 x)
 //   ⑤ blur 隐藏 / 拼音组合期间交还原生 caret
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-caret-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-caret', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok) => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}`); };
+
+try {
 
 const FAKES = () => {
   const now = 1730000000000;
@@ -166,6 +162,8 @@ const readCaret = () => p.evaluate(() => {
   chk(`组合期间光标藏起(opacity ${st.blockOpacity})`, st.blockOpacity === '0');
 }
 
-console.log(`\n  ${pass} passed, ${fail} failed`);
-await ctx.close();
+  console.log(`\n  ${pass} passed, ${fail} failed`);
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

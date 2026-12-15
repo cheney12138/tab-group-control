@@ -1,0 +1,188 @@
+/* ============================================================
+ * 主题: Linear(默认主题) — <html data-theme="linear"> 生效;
+ * data-theme 缺省/未知值按本主题渲染(ADR-0003,:root 只存度量基座)。
+ * 精密冷灰阶梯 + 三档发丝线 + 顶边微高光 + 克制冷蓝强调 + 亮暗双态
+ * ============================================================ */
+:root[data-theme="linear"] {
+  color-scheme: light dark;
+  /* 四级冷灰表面阶梯: 画布(#f5f6f8) → 卡片(#ffffff) → 浮层(#ffffff+克制双层影) */
+  --bg: #f5f6f8; --surface: #ffffff; --surface-2: #f8f9fb;
+  --fill: rgba(15, 23, 42, 0.042); --fill-2: rgba(15, 23, 42, 0.075);
+  /* 统一冷灰文字梯度 */
+  --text: #111318; --text-2: #525b6a; --text-3: #6e7888; --placeholder: rgba(17, 19, 24, 0.40);
+  /* 三档发丝线 + 顶边微高光 */
+  --border-subtle: rgba(15, 23, 42, 0.055);
+  --hairline: rgba(15, 23, 42, 0.085);
+  --border-strong: rgba(15, 23, 42, 0.14);
+  --header-line: rgba(15, 23, 42, 0.05);
+  --rim-light: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --hover: rgba(15, 23, 42, 0.042);
+  /* 默认强调色: 精密冷蓝 */
+  --accent: #3B6FE8; --accent-hi: #2B5CD4; --on-accent: #ffffff; --knob-bg: #ffffff;
+  --tint: color-mix(in srgb, var(--accent) 9%, transparent);
+  --tint-2: color-mix(in srgb, var(--accent) 15%, transparent);
+  --ring: color-mix(in srgb, var(--accent) 22%, transparent);
+  /* 浅色选中态: 精密白卡抬升 + 发丝边框(零越界、零色块渐变) */
+  --active-bg: #ffffff;
+  --active-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--hairline)), 0 1px 2px rgba(15, 23, 42, 0.045);
+  --multi-active-bg: color-mix(in srgb, var(--accent) 8%, #ffffff);
+  --danger: #cf3434; --danger-solid: #cf3434; --danger-bg: rgba(207, 52, 52, 0.08);
+  --amber: #b45309;
+  --seg-active: #ffffff; --seg-shadow: 0 1px 2px rgba(15, 23, 42, 0.07);
+  --header-bg: #f5f6f8; --header-hover: rgba(15, 23, 42, 0.04);
+  --pop-bg: #ffffff;
+  --shadow-pop: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 6px 20px rgba(15, 23, 42, 0.08);
+  --dot-ring: rgba(15, 23, 42, 0.08); --btn-2: #525b6a;
+  --media-btn-bg: #ffffff; --media-btn-shadow: 0 1px 2px rgba(15, 23, 42, 0.10), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --push-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 6px 18px rgba(15, 23, 42, 0.08);
+  --search-bg: #ffffff; --search-bg-focus: #ffffff; --plate-bg: #f5f6f8;
+  --scrollbar: rgba(15, 23, 42, 0.14); --scrollbar-hover: rgba(15, 23, 42, 0.26);
+  /* 时间标签收敛色相: 常规时间回归中性，仅「当前」与过期/僵尸携语义色 */
+  --tag-hot-c: #3f4856;    --tag-hot-bg: rgba(15, 23, 42, 0.06);
+  --tag-info-c: var(--accent); --tag-info-bg: var(--tint);
+  --tag-mid-c: #6e7888;    --tag-mid-bg: rgba(15, 23, 42, 0.05);
+  --tag-stale-c: #a85610;  --tag-stale-bg: rgba(180, 83, 9, 0.09);
+  --tag-zombie-c: #c43636; --tag-zombie-bg: rgba(207, 52, 52, 0.08);
+  --sleep-c: #6366f1;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --r-xs: 6px; --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-full: 99px;
+  --fs-xs: 11px; --fs-sm: 11.5px; --fs-md: 12.5px; --fs-lg: 13px;
+  --gutter: 16px;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --card-shadow-hover: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+/* Linear 五档克制强调色(同明度级精密色) */
+:root[data-theme="linear"][data-accent="blue"]   { --accent: #3B6FE8; --accent-hi: #2B5CD4; }
+:root[data-theme="linear"][data-accent="cyan"]   { --accent: #14969E; --accent-hi: #0E7C84; }
+:root[data-theme="linear"][data-accent="green"]  { --accent: #2D9D5E; --accent-hi: #22824C; }
+:root[data-theme="linear"][data-accent="orange"] { --accent: #D96B27; --accent-hi: #BC571A; }
+:root[data-theme="linear"][data-accent="rose"]   { --accent: #D84B6E; --accent-hi: #BE3759; }
+
+@media (prefers-color-scheme: dark) {
+  /* 暗色强调色: 保持按钮白字高对比与冷静克制 */
+  :root[data-theme="linear"]:not([data-accent]) {
+    --accent: #4F85F5; --accent-hi: #6A9BFF;
+  }
+  :root[data-theme="linear"][data-accent="blue"]   { --accent: #4F85F5; --accent-hi: #6A9BFF; }
+  :root[data-theme="linear"][data-accent="cyan"]   { --accent: #229DA6; --accent-hi: #38B5BF; }
+  :root[data-theme="linear"][data-accent="green"]  { --accent: #35A866; --accent-hi: #4CBE7C; }
+  :root[data-theme="linear"][data-accent="orange"] { --accent: #D9793B; --accent-hi: #E88E54; }
+  :root[data-theme="linear"][data-accent="rose"]   { --accent: #DC5C7D; --accent-hi: #EB7694; }
+  :root[data-theme="linear"] {
+    /* 冷静深石墨阶梯: #111215 → #17191e → #1e2128 → #252932 */
+    --bg: #111215; --surface: #17191e; --surface-2: #1e2128;
+    --fill: rgba(255, 255, 255, 0.048); --fill-2: rgba(255, 255, 255, 0.085);
+    --text: #ededf0; --text-2: #9a9fa9; --text-3: #858c9a; --placeholder: rgba(237, 237, 240, 0.44);
+    --border-subtle: rgba(255, 255, 255, 0.055);
+    --hairline: rgba(255, 255, 255, 0.085);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --header-line: rgba(255, 255, 255, 0.05);
+    --rim-light: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --hover: rgba(255, 255, 255, 0.045);
+    --on-accent: #ffffff; --knob-bg: #f3f4f6;
+    --tint: color-mix(in srgb, var(--accent) 16%, transparent);
+    --tint-2: color-mix(in srgb, var(--accent) 24%, transparent);
+    --ring: color-mix(in srgb, var(--accent) 36%, transparent);
+    /* 深色选中态: 表面阶梯抬升 + 1px 发丝外缘 + 顶边微高光(去发光渐变与厚黑阴影) */
+    --active-bg: linear-gradient(to bottom, #21242d, #1c1f27);
+    --active-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.095), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --multi-active-bg: color-mix(in srgb, var(--accent) 18%, #1c1f27);
+    --danger: #f06a6a; --danger-solid: #e04848; --danger-bg: rgba(240, 106, 106, 0.14);
+    --amber: #d9821f; --seg-active: #252932; --seg-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --header-bg: #111215; --header-hover: rgba(255, 255, 255, 0.045);
+    --pop-bg: #1c1f26;
+    --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --dot-ring: rgba(255, 255, 255, 0.10); --btn-2: #9a9fa9;
+    --media-btn-bg: #22252e; --media-btn-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --push-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 22px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --search-bg: #17191e; --search-bg-focus: #1b1e25; --plate-bg: #111215;
+    --scrollbar: rgba(255, 255, 255, 0.16); --scrollbar-hover: rgba(255, 255, 255, 0.28);
+    --tag-hot-c: #b4bac6; --tag-hot-bg: rgba(255, 255, 255, 0.08);
+    --tag-info-c: color-mix(in srgb, var(--accent) 88%, #ffffff); --tag-info-bg: var(--tint);
+    --tag-mid-c: #767d8a; --tag-mid-bg: rgba(255, 255, 255, 0.06);
+    --tag-stale-c: #e5a94e; --tag-stale-bg: rgba(229, 169, 78, 0.14);
+    --tag-zombie-c: #f06a6a; --tag-zombie-bg: rgba(240, 106, 106, 0.14);
+    --sleep-c: #9397ff;
+    --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  }
+  html[data-theme="linear"] .gj-tile {
+    background: var(--surface);
+    border-color: var(--hairline);
+    color: var(--text);
+  }
+  html[data-theme="linear"] .gj-tile:not(.is-collapsed):not(.is-current) {
+    background: var(--surface-2);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+  html[data-theme="linear"] .gj-tile:hover {
+    background: var(--surface-2);
+    border-color: rgba(255, 255, 255, 0.26);
+  }
+  html[data-theme="linear"] .gj-tile.is-current {
+    background: var(--tint);
+    border-color: color-mix(in srgb, var(--accent) 48%, var(--border-strong));
+  }
+  html[data-theme="linear"] .gj-count {
+    color: var(--text-2);
+  }
+}
+
+/* Linear 专属精修层(纯装饰/token 消费) */
+html[data-theme="linear"] body { -webkit-font-smoothing: antialiased; }
+html[data-theme="linear"] .view-tabs .tab-slider,
+html[data-theme="linear"] .settings-tabs .tab-slider { height: 2px; }
+/* 搜索框: 精密冷灰槽, 聚焦仅切锐利 1px 描边, 去掉外溢蓝光晕 */
+html[data-theme="linear"] .search-wrap {
+  background: var(--search-bg);
+  border-color: var(--hairline);
+  box-shadow: var(--card-shadow), var(--rim-light);
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+html[data-theme="linear"] .search-wrap:focus-within {
+  background: var(--search-bg-focus);
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--border-strong));
+  box-shadow: var(--card-shadow-hover), var(--rim-light);
+}
+/* 分组间分割线降噪, 保持卡片轮廓 > 列表分割线的主次 */
+html[data-theme="linear"] .group-header::before {
+  background: linear-gradient(to right, transparent, var(--border-subtle) 12%, var(--border-subtle) 88%, transparent);
+}
+/* 分组标题与列表正文拉开字阶主次: 组名克制退后(12px/600/--text-2), 标签标题成为主角(13.5px/400) */
+html[data-theme="linear"] .group-header .group-title { font-size: 12px; color: var(--text-2); letter-spacing: 0.01em; }
+html[data-theme="linear"] .tab-item .title { font-size: 13.5px; font-weight: 400; letter-spacing: 0; }
+html[data-theme="linear"] .last-used { font-size: 11px; }
+/* 计数徽章: 精密微件, 弱化字重不抢组名 */
+html[data-theme="linear"] .group-count {
+  box-shadow: inset 0 0 0 1px var(--border-subtle), var(--rim-light);
+  color: var(--text-3);
+  font-weight: 500;
+}
+/* 实体感键帽: 顶高光 + 细底厚影 */
+html[data-theme="linear"] .kbd {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 0 var(--hairline), var(--rim-light);
+  color: var(--text-2);
+  font-weight: 500;
+}
+/* 卡片/浮层/芯片材质精度 */
+html[data-theme="linear"] .sbox,
+html[data-theme="linear"] .rule-group,
+html[data-theme="linear"] .archive-card { box-shadow: var(--card-shadow); }
+html[data-theme="linear"] .update-modal-card,
+html[data-theme="linear"] .tgs-modal-card { border-color: var(--border-strong); box-shadow: var(--shadow-pop), var(--rim-light); }
+html[data-theme="linear"] .update-cmd-box { background: var(--surface-2); border-color: var(--hairline); }
+html[data-theme="linear"] .update-bridge-box { background: var(--surface-2); border-color: var(--hairline); }
+html[data-theme="linear"] .update-bridge-box .update-cmd-box { background: var(--surface); border-color: var(--hairline); }
+html[data-theme="linear"] .update-disk-banner { background: var(--tint); border-color: color-mix(in srgb, var(--accent) 26%, var(--border-strong)); }
+html[data-theme="linear"] .ctx-menu,
+html[data-theme="linear"] .ge-card,
+html[data-theme="linear"] .group-pop,
+html[data-theme="linear"] .group-jump-pop { border-color: var(--border-strong); }
+html[data-theme="linear"] .host-chip { background: var(--surface-2); border-color: var(--hairline); }
+html[data-theme="linear"] .rules-save-btn {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+html[data-theme="linear"] ::-webkit-scrollbar-thumb { background: var(--scrollbar); }
+html[data-theme="linear"] ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }

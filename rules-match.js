@@ -1,6 +1,4 @@
-// 分组规则的域名归一化 + 匹配 —— popup(规则编辑器)与 background(自动归组)
-// 共用的唯一实现。加载方式两边不同: background 是 classic service worker 用
-// importScripts,popup 用 <script src>。逻辑只能有一份。
+// 分组规则的域名归一化 + 匹配 —— ES Module 单一事实源(background SW 与单测共用)。
 //
 // 通配语义: 显式声明,不做自动推断。
 //   - 用户写 "bilibili.com"(开关关): 只精确匹配该主机(含 www 别名)
@@ -41,19 +39,16 @@ const PLATFORM_TENANT_SUFFIXES = new Set([
   'railway.app', 'deno.dev', 'codepen.io',
 ]);
 
-const SHARED_RULE_SUFFIXES = new Set([...CCTLD_SECOND_LEVEL, ...PLATFORM_TENANT_SUFFIXES]);
+export const SHARED_RULE_SUFFIXES = new Set([...CCTLD_SECOND_LEVEL, ...PLATFORM_TENANT_SUFFIXES]);
 
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const IP_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-// 主机名"形状"校验: 每个标签要么字母开头(可含数字/连字符/下划线),要么是
-// 数字片段(IP 的组成部分)。但整串只有一个纯数字标签的(1234 / 123.456)
-// 不是任何真实主机——浏览器会把它当搜索词,规则永远匹配不上,当场拒收。
-// 数字子域(2.baidu.com)合法,点分四段 IPv4 合法
-// 下划线: RFC 1123 不允许,但内部主机名普遍在用
-// (x_supply-master.awp.sankuai.com),浏览器照常访问。校验、规则存储、
-// 匹配器索引共用这一个函数——这里拒了,这类域名就静默加不进规则
-const HOST_LABEL_RE = /^(?:[a-z_][a-z0-9_-]*|\d+)$/;
-function looksLikeHost(host) {
+// 主机名"形状"校验: 每个标签可由字母、数字(如 36kr.com / 1password.com / 2.baidu.com)
+// 或下划线开头(内部主机名 x_supply-master.awp.sankuai.com), 后续可含字母/数字/连字符/下划线。
+// 但整串全为纯数字标签时只允许点分四段 IPv4, 拒收 1234 / 123.456 这类非主机搜索词。
+// 校验、规则存储、匹配器索引共用这一个函数——这里拒了,这类域名就静默加不进规则
+const HOST_LABEL_RE = /^(?:[a-z0-9_][a-z0-9_-]*|\d+)$/;
+export function looksLikeHost(host) {
   const h = String(host || '');
   if (!h) return false;
   if (h.startsWith('[')) return h.includes(']'); // IPv6 字面量
@@ -66,7 +61,7 @@ function looksLikeHost(host) {
 }
 
 // 判断域名是否允许通配(IP/单标签/公共平台后缀即使写 *. 也不展开)
-function wildcardAllowed(host) {
+export function wildcardAllowed(host) {
   const h = String(host || '');
   if (!h.includes('.')) return false;
   if (h.startsWith('[')) return false; // IPv6
@@ -77,7 +72,7 @@ function wildcardAllowed(host) {
 }
 
 // 路径片段归一化: 剥 ?/#、补前导 /、去尾 /。空段(用户只写了 "host/")视为无路径
-function normalizeRulePath(rest) {
+export function normalizeRulePath(rest) {
   let p = String(rest == null ? '' : rest).split('?')[0].split('#')[0].trim();
   p = p.replace(/\/+$/, '');
   if (!p) return '';
@@ -91,7 +86,7 @@ function normalizeRulePath(rest) {
 //   "github.com/cheney12138"    → { host, zone: false, path: '/cheney12138' }
 //   "*.github.com/team"         → null(通配不得挂路径,非法整条丢弃)
 // www.bilibili.com 收成 bilibili.com 精确匹配(www 只是主站别名)
-function parseRuleEntry(input) {
+export function parseRuleEntry(input) {
   if (input && typeof input === 'object' && input.host) {
     const path = normalizeRulePath(input.path);
     if (path === null) return null;
@@ -142,13 +137,13 @@ function parseRuleEntry(input) {
 }
 
 // 只取裸主机名(URL 归一 / 去重 key 用)
-function normalizeRuleHost(input) {
+export function normalizeRuleHost(input) {
   const entry = parseRuleEntry(input);
   return entry ? entry.host : '';
 }
 
 // URL → 裸主机名。非 http(s)(chrome:// / file:// / about:)没有"域名"可归组, 一律空串
-function ruleHostOfUrl(url) {
+export function ruleHostOfUrl(url) {
   try {
     const u = new URL(url);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
@@ -159,7 +154,7 @@ function ruleHostOfUrl(url) {
 }
 
 // 当前站点根: 把 search.bilibili.com 收成 bilibili.com(供整站通配开关使用)
-function siteRootOf(host) {
+export function siteRootOf(host) {
   const h = normalizeRuleHost(host);
   const labels = h.split('.');
   if (labels.length <= 2) return h;
@@ -169,7 +164,7 @@ function siteRootOf(host) {
 
 // 按网站自动分组的底层站点解析(不考虑自定义拆分列表):
 // 仅 http(s) 裸主机名且非单标签/IP/多租户平台域返回 { name, siteRoot }, 其余返回 null
-function baseSiteInfoOfHost(host) {
+export function baseSiteInfoOfHost(host) {
   if (!host || !host.includes('.') || host.startsWith('[') || IP_RE.test(host)) return null;
   for (let p = host; ;) {
     if (PLATFORM_TENANT_SUFFIXES.has(p)) return null;
@@ -195,7 +190,7 @@ function baseSiteInfoOfHost(host) {
 }
 
 // 拆分根域归一化: 提取裸主机名, 拒绝单标签/IP/ccTLD二级域/多租户平台后缀
-function normalizeSplitDomain(input) {
+export function normalizeSplitDomain(input) {
   const entry = parseRuleEntry(input);
   if (!entry || !entry.host) return '';
   const host = entry.host;
@@ -212,7 +207,7 @@ function normalizeSplitDomain(input) {
 
 // 从现有自定义规则首次自动推断可按子域拆分的根域列表:
 // 若某根域无显式通配规则(*.root), 且在 >=2 个不同规则组中被用于不同子域规则, 自动推断该根域
-function inferSplitDomainsFromRules(rules) {
+export function inferSplitDomainsFromRules(rules) {
   const wildcardRoots = new Set();
   const rootGroups = new Map();
   const entries = Object.entries(rules || {});
@@ -258,7 +253,7 @@ function inferSplitDomainsFromRules(rules) {
 
 // 按网站自动分组的站点归属解析:
 // 仅 http(s) 且非单标签/IP/多租户平台域返回 { name, siteRoot, splitBy }, 其余返回 null
-function siteGroupInfoOfUrl(url, splitDomains = null) {
+export function siteGroupInfoOfUrl(url, splitDomains = null) {
   const host = ruleHostOfUrl(url);
   const base = baseSiteInfoOfHost(host);
   if (!base) return null;
@@ -286,18 +281,18 @@ function siteGroupInfoOfUrl(url, splitDomains = null) {
   return { name: base.name, siteRoot: base.siteRoot, splitBy: null };
 }
 
-function siteGroupNameOfUrl(url, splitDomains = null) {
+export function siteGroupNameOfUrl(url, splitDomains = null) {
   const info = siteGroupInfoOfUrl(url, splitDomains);
   return info ? info.name : null;
 }
 
-function siteRootOfUrl(url, splitDomains = null) {
+export function siteRootOfUrl(url, splitDomains = null) {
   const info = siteGroupInfoOfUrl(url, splitDomains);
   return info ? info.siteRoot : null;
 }
 
 // 芯片/导出展示文本: 显式通配加 "*." 前缀,带路径的原样缀上
-function ruleChipLabel(entry) {
+export function ruleChipLabel(entry) {
   if (typeof entry === 'string') entry = parseRuleEntry(entry);
   if (!entry || !entry.host) return '';
   return (entry.zone ? `*.${entry.host}` : entry.host) + (entry.path || '');
@@ -305,7 +300,7 @@ function ruleChipLabel(entry) {
 
 // match() 入参归一为 { host, path }: 完整 URL 用 URL 拆出真实 host+pathname,
 // 裸主机名(编辑器测试/内部调用)path 视为 '"。裸 host 永远不会命中带路径规则。
-function hostPathOfInput(input) {
+export function hostPathOfInput(input) {
   const s = String(input == null ? '' : input).trim();
   if (!s) return null;
   if (SCHEME_RE.test(s) || s.includes('/')) {
@@ -324,7 +319,7 @@ function hostPathOfInput(input) {
 //   - 第一跳(完整主机名)允许命中: 先在该 host 的路径规则里做最长纯前缀匹配,
 //     落空再落该 host 的纯域名规则(精确/通配皆可);
 //   - 往上的每一跳只看纯域名通配规则(路径规则是精确主机语义,不参与祖先链)。
-function createRuleMatcher(rules) {
+export function createRuleMatcher(rules) {
   const index = new Map(); // host → { hostOnly: {group, zone}|null, paths: [{prefix, group}] }
   for (const [group, list] of Object.entries(rules || {})) {
     if (!Array.isArray(list)) continue;

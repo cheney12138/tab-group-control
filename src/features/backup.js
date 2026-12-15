@@ -278,7 +278,7 @@ export async function restoreFromText(text, fileName = BACKUP_FILE, entryIndex =
 
 // 渲染"上次导出 / 有未导出变更"。settings.js 打开设置面板时也会调一次。
 // 口径: 从未导出过的用户**不亮圆点**(不打扰); 导出过之后配置有改动才亮。
-export async function refreshBackupStatus() {
+export async function refreshBackupStatus({ checkBridge = false } = {}) {
   const label = document.getElementById('backupStateLabel');
   const dot = document.getElementById('backupDirtyDot');
   const tabDot = document.getElementById('funcBackupDot');
@@ -304,7 +304,7 @@ export async function refreshBackupStatus() {
 
   // 未连通本地助手时在备份状态行右侧挂出轻量的「开启原地追加…」引导入口，连通后自动隐藏
   const guideBtn = document.getElementById('backupBridgeGuideBtn');
-  if (guideBtn) {
+  if (guideBtn && checkBridge) {
     probeBridge()
       .then((bridge) => {
         guideBtn.hidden = !!bridge?.connected;
@@ -336,6 +336,29 @@ async function isToolbarPopup() {
 // 恢复弹层(单例)。main.js 的 Esc 分支与焦点兜底监听器要判它是否开着
 // (弹层是叠在设置面板上的, 这一下 Esc 只该关弹层)。
 let restoreLayer = null;
+let filePickerOpen = false;
+let filePickerTimer = null;
+
+function clearFilePickerOpen() {
+  filePickerOpen = false;
+  if (filePickerTimer) {
+    clearTimeout(filePickerTimer);
+    filePickerTimer = null;
+  }
+}
+
+function markFilePickerOpen() {
+  filePickerOpen = true;
+  if (filePickerTimer) clearTimeout(filePickerTimer);
+  filePickerTimer = setTimeout(clearFilePickerOpen, 60000);
+  window.addEventListener('focus', () => {
+    setTimeout(clearFilePickerOpen, 300);
+  }, { once: true });
+}
+
+export function isFilePickerOpen() {
+  return filePickerOpen;
+}
 
 export function isBackupRestoreOpen() {
   return !!restoreLayer;
@@ -480,6 +503,7 @@ function openRestoreModal() {
 
   // 贴图标弹窗里不显示「选择文件…」: 系统打开框会把弹窗文档一起带走
   pickBtn.addEventListener('click', () => {
+    markFilePickerOpen();
     document.getElementById('backupFileInput')?.click();
   });
   isToolbarPopup().then((toolbar) => {
@@ -512,14 +536,15 @@ export function initBackup() {
   // 先清旧版残留, 再按新口径渲染一次状态。**这里不做任何写盘/下载**。
   cleanupLegacyKeys()
     .catch(() => {})
-    .then(() => refreshBackupStatus())
+    .then(() => refreshBackupStatus({ checkBridge: false }))
     .catch(() => {});
 
   exportBtn.addEventListener('click', async () => {
     exportBtn.disabled = true;      // 防连点: 两次导出叠在一起没必要
     try {
       const state = await exportBackup();
-      await refreshBackupStatus();  // 黄点当场熄灭, 文案立刻变成「上次导出 刚刚」
+      await refreshBackupStatus({ checkBridge: !state.viaBridge });  // 黄点当场熄灭, 文案立刻变成「上次导出 刚刚」
+      if (state.viaBridge && guideBtn) guideBtn.hidden = true;
       if (state.viaBridge) {
         if (state.mode === 'appended') {
           showToast(`已追加到 ${state.path}（共 ${state.totalEntries} 条历史版本）`);
@@ -542,7 +567,9 @@ export function initBackup() {
   restoreBtn.addEventListener('click', () => { openRestoreModal(); });
 
   // 弹层里点了「选择文件…」(仅非贴图标弹窗): 选完直接恢复
+  fileInput.addEventListener('cancel', clearFilePickerOpen);
   fileInput.addEventListener('change', async () => {
+    clearFilePickerOpen();
     const file = fileInput.files?.[0];
     if (!file) return;
     try {

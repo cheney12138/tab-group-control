@@ -115,7 +115,7 @@
 
 ### 自测
 
-`node probes/keyboard-comic-shots.mjs`：1440×900 / 1280×720 / 1024×768 / 430×932 四档，
+`node scripts/site/keyboard-comic-shots.mjs`：1440×900 / 1280×720 / 1024×768 / 430×932 四档，
 断言「打字到 /b /h /r、行全部可见、/h 列表 0.55、四格面板等高、删除/撤销/复制/清理终态、
 无横向溢出、整页不超屏、控制台无报错」，外加 `R` 重播的 DOM 重建检查。当前 PASS。
 
@@ -179,7 +179,7 @@
 
 ### 自测
 
-`node probes/comic-shots.mjs`：playwright 拉起 `file://…/site/demo.html`，跳到 `data-i=6`，
+`node scripts/site/comic-shots.mjs`：playwright 拉起 `file://…/site/demo.html`，跳到 `data-i=6`，
 在 1440×900 / 1280×720 / 1024×768 / 430×932 四档下截图并断言
 「三格缩放比有值、已归档计数到 2、学习行可见、无横向溢出、整页不超屏、控制台无报错」，
 外加 `R` 重播的 DOM 重建检查。当前结果 PASS。
@@ -203,7 +203,7 @@ snap(p.bwin, { opacity: '0', transform: 'translateY(14px)' });
 snap(p.drop, { opacity: '0', transform: 'translateY(-118%)' });
 ```
 
-**回归断言**（`probes/loop-shots.mjs` 第一段）：进屏后 900ms 内每 140ms 采样，
+**回归断言**（`scripts/site/loop-shots.mjs` 第一段）：进屏后 900ms 内每 140ms 采样，
 弹窗必须始终 `opacity ≈ 0` 且 `translateY < -300`；后续必须落到 `opacity:1 / y≈0`。当前 `ghostFrames=0`。
 
 ---
@@ -281,7 +281,7 @@ availH = slide.clientHeight - 上下 padding - head - rail - foot - 3×gap
 
 ### 自测
 
-`node probes/loop-shots.mjs`：四档视口（1440×900 / 1280×720 / 1024×768 / 430×932）下断言
+`node scripts/site/loop-shots.mjs`：四档视口（1440×900 / 1280×720 / 1024×768 / 430×932）下断言
 「`--ls` 落在 0.46–1.04、无横向溢出、页脚不超屏、5 段步骤都点亮过、归档后 chip 撤离、
 恢复后 chip 回位、抽屉与菜单无残留、控制台无报错」，并单独回归第 2 屏鬼影。
 截图落 `/tmp/loop-*.png`。当前 PASS。

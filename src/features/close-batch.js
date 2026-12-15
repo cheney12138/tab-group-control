@@ -16,10 +16,9 @@
 // Chrome 会当场杀掉 popup(settings.js 的归档路径同款前车之鉴),慢一步就没撤销了。
 
 import { resultsEl } from '../core/dom.js';
-import { tabItemByTabId, recentlyRestoredTabs } from '../core/store.js';
+import { tabItemByTabId, recentlyRestoredTabs, renderEpoch } from '../core/store.js';
 import { pushUndo, renderUndoBanner, persistUndoBatch } from './undo.js';
 import { collapseRows, collapseHeaders, vanishingHeaders } from './row-anim.js';
-import { renderEpoch } from './render.js';
 
 let actions = null; // initCloseBatch 注入: { refreshData, render, dropTabs }
 export function initCloseBatch(injected) { actions = injected; }

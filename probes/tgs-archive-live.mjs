@@ -3,17 +3,13 @@
 // 守: ① 独立窗口面板点「重新打开」后窗口还在(没有被失焦自关带走)
 //     ② 面板收起, 回到分组列表, 恢复的分组头与行都在
 //     ③ 恢复的标签真的进了同名原生分组; 归档卡被焚毁
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-al-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, sw, id, cleanup } = await launchExtension({ prefix: 'tgs-al', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 // ── 0. 真实现场: 一个普通窗口 + 已有分组 + 一张归档卡 ──
 const helper = await ctx.newPage();
@@ -48,7 +44,7 @@ for (let i = 0; i < 40 && !panel; i++) {
   panel = ctx.pages().find(pg => (pg.url() || '').includes('popup.html?win=1')) || null;
 }
 chk('独立窗口面板已打开', !!panel);
-if (!panel) { console.log(`\n结果: ${pass} passed, ${fail} failed`); await ctx.close(); process.exit(1); }
+if (!panel) { console.log(`\n结果: ${pass} passed, ${fail} failed`); await cleanup(); process.exit(1); }
 panel.on('pageerror', e => console.log('[panel pageerror]', e.message));
 await panel.waitForSelector('.tab-item, .empty', { timeout: 10000 });
 await panel.waitForTimeout(700);
@@ -161,6 +157,8 @@ const holdCheck = await panel.evaluate(async () => {
 chk('收场后的失焦宽限期内不自关(blur 不调 window.close)', holdCheck === 0,
   `closeCalls=${holdCheck}`);
 
-console.log(`\n结果: ${pass} passed, ${fail} failed`);
-await ctx.close();
+  console.log(`\n结果: ${pass} passed, ${fail} failed`);
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

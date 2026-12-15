@@ -3,18 +3,14 @@
 //     ② 点「重新打开」后**返回分组窗口**(设置面板收起)且弹窗不关(不调 window.close)
 //     ③ 回到的列表里恢复的分组已展开、行都在, 归档卡已焚毁
 //     ④ 收场顺序: 先刷数据/渲染, 再收面板(不是先收面板再补列表)
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
+import { launchExtension } from './_lib/harness.mjs';
+
 const OUT = '/tmp/tgs-archive-restore';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-ar-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-ar', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 const INIT = () => {
   localStorage.setItem('tgs-theme', 'linear');
@@ -198,6 +194,8 @@ chk('面板收起后列表里有恢复的行(先收面板后刷列表)',
   order.created === 1,
   `created=${order.created}`);
 
-console.log(`\n结果: ${pass} passed, ${fail} failed`);
-await ctx.close();
+  console.log(`\n结果: ${pass} passed, ${fail} failed`);
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

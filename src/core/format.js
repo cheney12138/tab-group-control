@@ -222,8 +222,8 @@ export function isBadTitle(title, url) {
 export function cleanTitle(str) {
   if (!str) return '';
   return str
-    .replace(/^[\s\u200B-\u200D\uFEFF\u{1F4A4}💤zZ\[\]\-—·]+/u, '')
-    .replace(/[\s\u200B-\u200D\uFEFF\u{1F4A4}💤zZ\[\]\-—·]+$/u, '')
+    .replace(/^(?:[\s\u200B-\u200D\uFEFF\u{1F4A4}\-—·]+|\[\s*z{2,}\s*\]|\(\s*z{2,}\s*\)|z{2,}(?=[\s\u200B-\u200D\uFEFF\u{1F4A4}\-—·]|$))+/iu, '')
+    .replace(/(?:[\s\u200B-\u200D\uFEFF\u{1F4A4}\-—·]+|\[\s*z{2,}\s*\]|\(\s*z{2,}\s*\)|(?<=^|[\s\u200B-\u200D\uFEFF\u{1F4A4}\-—·])z{2,})+$/iu, '')
     .trim()
     .toLowerCase();
 }

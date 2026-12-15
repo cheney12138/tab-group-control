@@ -1,7 +1,13 @@
 // features/updater.js: 版本检查、本机更新桥一键更新、原地更新脚本指引与重载扩展
 import { showToast } from '../core/dom.js';
-import { relativeTime } from '../core/format.js';
+import { relativeTime, escapeHtml } from '../core/format.js';
 import { IS_MAC } from '../core/platform.js';
+
+const SAFE_VER_RE = /^\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.-]+)?$/;
+function sanitizeVersion(v) {
+  const s = String(v || '').trim();
+  return SAFE_VER_RE.test(s) ? s : '';
+}
 
 export const UPDATE_REPO_URL = 'https://github.com/cheney12138/tab-group-control';
 export const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/cheney12138/tab-group-control/main/manifest.json';
@@ -175,7 +181,7 @@ async function fetchRemoteManifestUpdate() {
     const res = await fetch(UPDATE_MANIFEST_URL, { cache: 'no-store', signal: ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const remote = await res.json();
-    const latestVersion = typeof remote?.version === 'string' ? remote.version.trim() : '';
+    const latestVersion = sanitizeVersion(remote?.version);
     if (!latestVersion) throw new Error('无效版本号');
     const curVersion = chrome.runtime.getManifest().version;
     const state = {
@@ -230,16 +236,18 @@ export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
   const openBtn = document.getElementById('openUpdateBtn');
   const label = document.getElementById('updateStateLabel');
 
-  const curVer = chrome.runtime.getManifest().version;
-  const [stored, diskVer] = await Promise.all([
+  const curVer = sanitizeVersion(chrome.runtime.getManifest().version);
+  const [stored, rawDiskVer] = await Promise.all([
     chrome.storage.local.get(['updateState', 'autoCheckUpdateEnabled']).catch(() => ({})),
     readDiskVersion(),
   ]);
 
   const autoEnabled = stored?.autoCheckUpdateEnabled !== false;
   const state = stored?.updateState && typeof stored.updateState === 'object' ? stored.updateState : null;
+  const diskVer = sanitizeVersion(rawDiskVer);
+  const latestVer = sanitizeVersion(state?.latestVersion);
   const diskReady = !!(diskVer && compareVersions(diskVer, curVer) > 0);
-  const hasNew = !!(state?.latestVersion && state?.hasUpdate && compareVersions(state.latestVersion, curVer) > 0);
+  const hasNew = !!(latestVer && state?.hasUpdate && compareVersions(latestVer, curVer) > 0);
   const showDot = diskReady || hasNew;
 
   dot?.classList.toggle('show', showDot);
@@ -248,7 +256,7 @@ export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
     gearBtn.classList.toggle('has-update', showDot);
     const gearTitle = diskReady
       ? `设置 · 本地已更新至 v${diskVer}，点击重载生效`
-      : (hasNew ? `设置 · 发现新版本 v${state.latestVersion}` : '设置');
+      : (hasNew ? `设置 · 发现新版本 v${latestVer}` : '设置');
     gearBtn.title = gearTitle;
     gearBtn.setAttribute('aria-label', gearTitle);
   }
@@ -258,7 +266,7 @@ export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
       openBtn.textContent = `重载到 v${diskVer}`;
       openBtn.classList.toggle('is-primary', true);
     } else if (hasNew) {
-      openBtn.textContent = `更新到 v${state.latestVersion}`;
+      openBtn.textContent = `更新到 v${latestVer}`;
       openBtn.classList.toggle('is-primary', true);
     } else {
       openBtn.textContent = '一键更新…';
@@ -269,8 +277,8 @@ export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
     if (diskReady) {
       label.textContent = `当前 v${curVer} · 磁盘已就绪 v${diskVer}（待重载）`;
     } else if (hasNew) {
-      label.textContent = `当前 v${curVer} · 发现新版本 v${state.latestVersion}`;
-    } else if (state?.checkedAt && state?.latestVersion) {
+      label.textContent = `当前 v${curVer} · 发现新版本 v${latestVer}`;
+    } else if (state?.checkedAt && latestVer) {
       label.textContent = `当前 v${curVer} · 已是最新${formatCheckedTime(state.checkedAt)}`;
     } else {
       label.textContent = `当前 v${curVer} · 尚未检查`;
@@ -290,6 +298,7 @@ export async function refreshUpdateStatus({ allowSilentCheck = true } = {}) {
 // 面板内就地更新弹层（单例）
 // ---------------------------------------------------------------------------
 let updateLayer = null;
+let updateModalOpening = false;
 let diskPollTimer = null;
 
 export function isUpdateModalOpen() {
@@ -341,9 +350,10 @@ function cmdBoxHtml(kind) {
 }
 
 export async function openUpdateModal() {
-  if (updateLayer) return;
-
-  const curVer = chrome.runtime.getManifest().version;
+  if (updateLayer || updateModalOpening) return;
+  updateModalOpening = true;
+  try {
+  const curVer = sanitizeVersion(chrome.runtime.getManifest().version);
   const [stored, initialDiskVer, permGranted] = await Promise.all([
     chrome.storage.local.get('updateState').catch(() => ({})),
     readDiskVersion(),
@@ -363,11 +373,12 @@ export async function openUpdateModal() {
       pendingBridgePromise = null;
     }
   }
-  const state = stored?.updateState || null;
-  const hasNew = !!(state?.latestVersion && state?.hasUpdate && compareVersions(state.latestVersion, curVer) > 0);
-  let diskVer = initialDiskVer;
+  const state = stored?.updateState && typeof stored.updateState === 'object' ? stored.updateState : null;
+  const latestVer = sanitizeVersion(state?.latestVersion);
+  const hasNew = !!(latestVer && state?.hasUpdate && compareVersions(latestVer, curVer) > 0);
+  let diskVer = sanitizeVersion(initialDiskVer);
   let diskReady = !!(diskVer && compareVersions(diskVer, curVer) > 0);
-  const targetVer = diskReady ? diskVer : (hasNew ? state.latestVersion : '');
+  const targetVer = diskReady ? diskVer : (hasNew ? latestVer : '');
   const verBadge = targetVer ? `v${curVer} → v${targetVer}` : `v${curVer}`;
   const cmds = buildUpdateCommands(chrome.runtime?.id);
 
@@ -384,7 +395,7 @@ export async function openUpdateModal() {
     <div class="update-modal-head">
       <div class="update-modal-title-wrap">
         <span class="update-modal-title">更新扩展</span>
-        <span class="update-ver-pill">${verBadge}</span>
+        <span class="update-ver-pill">${escapeHtml(verBadge)}</span>
       </div>
       <div class="update-modal-head-right">
         <div class="update-os-tabs" role="tablist" aria-label="系统命令切换">
@@ -395,7 +406,7 @@ export async function openUpdateModal() {
       </div>
     </div>
     <div class="update-disk-banner"${diskReady ? '' : ' hidden'}>
-      <span class="update-disk-text">${diskReady ? `本地文件已更新至 v${diskVer}` : ''}</span>
+      <span class="update-disk-text">${diskReady ? `本地文件已更新至 v${escapeHtml(diskVer)}` : ''}</span>
       <button type="button" class="update-btn-primary update-disk-reload-btn">立即重载生效</button>
     </div>
     <div class="update-bridge-box"></div>
@@ -409,8 +420,7 @@ export async function openUpdateModal() {
   `;
 
   layer.appendChild(card);
-  const host = document.getElementById('settingsPanel') || document.body;
-  host.appendChild(layer);
+  document.body.appendChild(layer);
   updateLayer = layer;
 
   let currentOs = IS_MAC ? 'unix' : 'win';
@@ -431,12 +441,13 @@ export async function openUpdateModal() {
   };
 
   const syncDiskBanner = (nextDiskVer) => {
-    if (!nextDiskVer || compareVersions(nextDiskVer, curVer) <= 0) return;
-    diskVer = nextDiskVer;
+    const safeDiskVer = sanitizeVersion(nextDiskVer);
+    if (!safeDiskVer || compareVersions(safeDiskVer, curVer) <= 0) return;
+    diskVer = safeDiskVer;
     diskReady = true;
     diskBanner.hidden = false;
-    diskBannerText.textContent = `本地文件已更新至 v${nextDiskVer}`;
-    verPill.textContent = `v${curVer} → v${nextDiskVer}`;
+    diskBannerText.textContent = `本地文件已更新至 v${safeDiskVer}`;
+    verPill.textContent = `v${curVer} → v${safeDiskVer}`;
     syncReloadBtnPriority();
   };
 
@@ -453,7 +464,7 @@ export async function openUpdateModal() {
   const renderBridge = (bridge) => {
     bridgeConnected = !!bridge?.connected;
     if (bridgeConnected) {
-      const idleLabel = hasNew ? `一键更新到 v${state.latestVersion}` : '检查并同步最新版本';
+      const idleLabel = hasNew ? `一键更新到 v${latestVer}` : '检查并同步最新版本';
       bridgeBox.innerHTML = `
         <div class="update-bridge-head">
           <span class="update-bridge-dot ready"></span>
@@ -461,7 +472,7 @@ export async function openUpdateModal() {
           <span class="update-bridge-path"></span>
         </div>
         <div class="update-bridge-actions">
-          <button type="button" class="update-oneclick-btn update-btn-primary">${idleLabel}</button>
+          <button type="button" class="update-oneclick-btn update-btn-primary">${escapeHtml(idleLabel)}</button>
         </div>
         <div class="update-bridge-msg" role="status"></div>
         <label class="update-bridge-auto">
@@ -499,10 +510,11 @@ export async function openUpdateModal() {
         oneClickBtn.textContent = '正在拉取更新…';
         msgEl.textContent = '';
         msgEl.className = 'update-bridge-msg';
-        const res = await sendNative({ action: 'update', force: !hasNew }, 65000);
+        const res = await sendNative({ action: 'update', force: false }, 65000);
         if (updateLayer !== layer) return;
         if (res?.ok && res?.updated) {
-          const nextVer = res.newVersion ? `v${res.newVersion}` : '最新版本';
+          const safeNewVer = sanitizeVersion(res.newVersion);
+          const nextVer = safeNewVer ? `v${safeNewVer}` : '最新版本';
           msgEl.textContent = `已更新至 ${nextVer}，正在重载…`;
           msgEl.className = 'update-bridge-msg is-ok';
           setTimeout(() => {
@@ -679,6 +691,9 @@ export async function openUpdateModal() {
   }, DISK_POLL_INTERVAL_MS);
 
   card.focus();
+  } finally {
+    updateModalOpening = false;
+  }
 }
 
 export function initUpdater() {
@@ -757,5 +772,8 @@ export function initUpdater() {
     }
   });
 
-  refreshUpdateStatus({ allowSilentCheck: true }).catch(() => {});
+  refreshUpdateStatus({ allowSilentCheck: false }).catch(() => {});
+  setTimeout(() => {
+    refreshUpdateStatus({ allowSilentCheck: true }).catch(() => {});
+  }, 1500);
 }

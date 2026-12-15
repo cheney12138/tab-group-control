@@ -403,22 +403,199 @@ function Test-BridgeInstalled {
     return $false
 }
 
+$Script:ActiveProxyMode = ""
+$Script:ActiveProxyUrl = ""
+
+function Resolve-ProxyUrl {
+    foreach ($name in @("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy")) {
+        $val = [Environment]::GetEnvironmentVariable($name, "Process")
+        if (-not [string]::IsNullOrWhiteSpace($val)) {
+            return $val.Trim()
+        }
+    }
+    return ""
+}
+
+function Format-ProxyScheme {
+    param(
+        [string]$RawProxy,
+        [string]$DefaultScheme = "http"
+    )
+    if ([string]::IsNullOrWhiteSpace($RawProxy)) { return "" }
+    $trimmed = $RawProxy.Trim()
+    if ($trimmed -match '^[a-zA-Z][a-zA-Z0-9+.-]*://') {
+        return $trimmed
+    }
+    return "${DefaultScheme}://${trimmed}"
+}
+
+function Get-WindowsSystemProxyUrl {
+    try {
+        $regPath = "HKCU:\Software\Microsoft\CurrentVersion\Internet Settings"
+        if (-not (Test-Path -LiteralPath $regPath)) { return "" }
+        $props = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+        if ([int]$props.ProxyEnable -ne 1) { return "" }
+        $rawServer = [string]$props.ProxyServer
+        if ([string]::IsNullOrWhiteSpace($rawServer)) { return "" }
+        $rawServer = $rawServer.Trim()
+
+        if ($rawServer -notmatch '=') {
+            return (Format-ProxyScheme -RawProxy $rawServer -DefaultScheme "http")
+        }
+
+        $byProto = @{}
+        foreach ($part in ($rawServer -split ';')) {
+            $p = $part.Trim()
+            $eq = $p.IndexOf('=')
+            if ($eq -gt 0) {
+                $proto = $p.Substring(0, $eq).Trim().ToLowerInvariant()
+                $addr = $p.Substring($eq + 1).Trim()
+                if (-not [string]::IsNullOrWhiteSpace($addr)) {
+                    $byProto[$proto] = $addr
+                }
+            }
+        }
+        if ($byProto.ContainsKey("https")) {
+            return (Format-ProxyScheme -RawProxy $byProto["https"] -DefaultScheme "http")
+        }
+        if ($byProto.ContainsKey("http")) {
+            return (Format-ProxyScheme -RawProxy $byProto["http"] -DefaultScheme "http")
+        }
+        if ($byProto.ContainsKey("socks")) {
+            return (Format-ProxyScheme -RawProxy $byProto["socks"] -DefaultScheme "socks5")
+        }
+        return ""
+    } catch {
+        return ""
+    }
+}
+
+function Get-CachedUpdaterEnvProxyUrl {
+    if ([string]::IsNullOrWhiteSpace($TargetDir)) { return "" }
+    $envFile = Join-Path $TargetDir $EnvFileName
+    if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { return "" }
+
+    $found = @{}
+    $lines = [System.IO.File]::ReadAllLines($envFile, $Utf8NoBom)
+    foreach ($rawLine in $lines) {
+        $line = $rawLine.TrimEnd("`r")
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line.TrimStart().StartsWith("#")) { continue }
+        $idx = $line.IndexOf("=")
+        if ($idx -le 0) { continue }
+        $key = $line.Substring(0, $idx).Trim()
+        if (@("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy") -notcontains $key) {
+            continue
+        }
+        $val = $line.Substring($idx + 1)
+        if ($val.Length -ge 2) {
+            $first = $val.Substring(0, 1)
+            $last = $val.Substring($val.Length - 1, 1)
+            if (($first -eq '"' -and $last -eq '"') -or ($first -eq "'" -and $last -eq "'")) {
+                $val = $val.Substring(1, $val.Length - 2)
+            }
+        }
+        $val = $val.Trim()
+        if (-not [string]::IsNullOrWhiteSpace($val)) {
+            $found[$key] = $val
+        }
+    }
+
+    foreach ($k in @("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy")) {
+        if ($found.ContainsKey($k)) {
+            $scheme = if ($k -match '^all_proxy$' -or $k -eq "ALL_PROXY") { "socks5" } else { "http" }
+            return (Format-ProxyScheme -RawProxy $found[$k] -DefaultScheme $scheme)
+        }
+    }
+    return ""
+}
+
+function Clear-ProxyEnvVars {
+    foreach ($name in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")) {
+        [Environment]::SetEnvironmentVariable($name, $null, "Process")
+    }
+}
+
+function Set-ProxyEnvCandidate {
+    param(
+        [string]$Mode,
+        [string]$Url = ""
+    )
+    $Script:ActiveProxyMode = $Mode
+    switch ($Mode) {
+        "env" {
+            $Script:ActiveProxyUrl = Resolve-ProxyUrl
+        }
+        "proxy" {
+            Clear-ProxyEnvVars
+            if (-not [string]::IsNullOrWhiteSpace($Url)) {
+                if ($Url -match '^socks') {
+                    [Environment]::SetEnvironmentVariable("ALL_PROXY", $Url, "Process")
+                    [Environment]::SetEnvironmentVariable("all_proxy", $Url, "Process")
+                } else {
+                    [Environment]::SetEnvironmentVariable("HTTPS_PROXY", $Url, "Process")
+                    [Environment]::SetEnvironmentVariable("HTTP_PROXY", $Url, "Process")
+                    [Environment]::SetEnvironmentVariable("https_proxy", $Url, "Process")
+                    [Environment]::SetEnvironmentVariable("http_proxy", $Url, "Process")
+                }
+            }
+            $Script:ActiveProxyUrl = $Url
+        }
+        "direct" {
+            Clear-ProxyEnvVars
+            $Script:ActiveProxyUrl = ""
+        }
+    }
+}
+
+function Invoke-WebRequestWithActiveProxy {
+    param(
+        [hashtable]$BaseParams
+    )
+    $params = @{}
+    foreach ($k in $BaseParams.Keys) {
+        $params[$k] = $BaseParams[$k]
+    }
+    $proxyUrl = if ($Script:ActiveProxyMode -eq "direct") { "" } elseif (-not [string]::IsNullOrWhiteSpace($Script:ActiveProxyUrl)) { $Script:ActiveProxyUrl } else { Resolve-ProxyUrl }
+    $isPsCore = ($PSVersionTable.PSVersion.Major -ge 6)
+
+    if ($Script:ActiveProxyMode -eq "direct") {
+        if ($isPsCore) {
+            $params["NoProxy"] = $true
+            return (Invoke-WebRequest @params)
+        }
+        $prevDefaultProxy = [System.Net.WebRequest]::DefaultWebProxy
+        try {
+            [System.Net.WebRequest]::DefaultWebProxy = $null
+            return (Invoke-WebRequest @params)
+        } finally {
+            [System.Net.WebRequest]::DefaultWebProxy = $prevDefaultProxy
+        }
+    }
+
+    if ($isPsCore) {
+        if ($proxyUrl -match '^(https?|socks[45]?h?)://') {
+            $params["Proxy"] = $proxyUrl
+        }
+    } else {
+        if ($proxyUrl -match '^https?://') {
+            $params["Proxy"] = $proxyUrl
+        }
+    }
+    return (Invoke-WebRequest @params)
+}
+
 function Invoke-HttpText {
     param(
         [string]$Url,
         [int]$TimeoutSec = 20
     )
-    $params = @{
+    $resp = Invoke-WebRequestWithActiveProxy -BaseParams @{
         Uri             = $Url
         Headers         = $RequestHeaders
         TimeoutSec      = $TimeoutSec
         UseBasicParsing = $true
     }
-    $proxyUrl = if ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } elseif ($env:https_proxy) { $env:https_proxy } else { "" }
-    if ($PSVersionTable.PSVersion.Major -lt 6 -and $proxyUrl -match '^https?://') {
-        $params["Proxy"] = $proxyUrl
-    }
-    $resp = Invoke-WebRequest @params
     return [string]$resp.Content
 }
 
@@ -428,32 +605,67 @@ function Invoke-HttpDownload {
         [string]$OutFile,
         [int]$TimeoutSec = 60
     )
-    $params = @{
+    Invoke-WebRequestWithActiveProxy -BaseParams @{
         Uri             = $Url
         Headers         = $RequestHeaders
         OutFile         = $OutFile
         TimeoutSec      = $TimeoutSec
         UseBasicParsing = $true
-    }
-    $proxyUrl = if ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } elseif ($env:https_proxy) { $env:https_proxy } else { "" }
-    if ($PSVersionTable.PSVersion.Major -lt 6 -and $proxyUrl -match '^https?://') {
-        $params["Proxy"] = $proxyUrl
-    }
-    Invoke-WebRequest @params
+    } | Out-Null
 }
 
 function Get-RemoteInfo {
+    $incomingProxy = Resolve-ProxyUrl
+    $fromEnvFile = ([Environment]::GetEnvironmentVariable("TGS_PROXY_FROM_ENV_FILE", "Process") -eq "1")
+    $explicitProxy = (-not [string]::IsNullOrWhiteSpace($incomingProxy)) -and (-not $fromEnvFile)
+
     Import-UpdaterEnvIfNeeded
-    try {
-        $manifestRaw = Invoke-HttpText -Url $RemoteManifestUrl -TimeoutSec 20
-        $manifestJson = $manifestRaw | ConvertFrom-Json
-        $remoteVer = [string]$manifestJson.version
-    } catch {
-        throw "无法获取或解析远端 manifest.json（请检查网络或代理设置）: $($_.Exception.Message)"
+
+    $candidates = New-Object System.Collections.Generic.List[hashtable]
+    $seenUrls = New-Object System.Collections.Generic.List[string]
+
+    if ($explicitProxy) {
+        $seenUrls.Add($incomingProxy)
+        $candidates.Add(@{ Mode = "env"; Url = $incomingProxy })
+    }
+
+    $sysProxyUrl = Get-WindowsSystemProxyUrl
+    if (-not [string]::IsNullOrWhiteSpace($sysProxyUrl) -and (-not $seenUrls.Contains($sysProxyUrl))) {
+        $seenUrls.Add($sysProxyUrl)
+        $candidates.Add(@{ Mode = "proxy"; Url = $sysProxyUrl })
+    }
+
+    $cachedProxyUrl = Get-CachedUpdaterEnvProxyUrl
+    if ([string]::IsNullOrWhiteSpace($cachedProxyUrl) -and $fromEnvFile -and (-not [string]::IsNullOrWhiteSpace($incomingProxy))) {
+        $cachedProxyUrl = $incomingProxy
+    }
+    if (-not [string]::IsNullOrWhiteSpace($cachedProxyUrl) -and (-not $seenUrls.Contains($cachedProxyUrl))) {
+        $seenUrls.Add($cachedProxyUrl)
+        $candidates.Add(@{ Mode = "proxy"; Url = $cachedProxyUrl })
+    }
+
+    $candidates.Add(@{ Mode = "direct"; Url = "" })
+
+    $remoteVer = ""
+    $lastErr = ""
+    foreach ($cand in $candidates) {
+        Set-ProxyEnvCandidate -Mode $cand.Mode -Url $cand.Url
+        try {
+            $manifestRaw = Invoke-HttpText -Url $RemoteManifestUrl -TimeoutSec 15
+            $manifestJson = $manifestRaw | ConvertFrom-Json
+            $candidateVer = [string]$manifestJson.version
+            if (-not [string]::IsNullOrWhiteSpace($candidateVer)) {
+                $remoteVer = $candidateVer
+                break
+            }
+            $lastErr = "远端 manifest.json 缺少 version 字段"
+        } catch {
+            $lastErr = $_.Exception.Message
+        }
     }
 
     if ([string]::IsNullOrWhiteSpace($remoteVer)) {
-        throw "远端 manifest.json 缺少 version 字段"
+        throw "无法获取或解析远端 manifest.json（已尝试实时系统代理、缓存代理与直连均失败，请检查网络或代理设置）: $lastErr"
     }
 
     $remoteSha = ""
@@ -501,6 +713,12 @@ function Test-AutoTaskExists {
     }
 }
 
+function Format-Win32Arg {
+    param([string]$Value)
+    $escaped = $Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
 function Register-AutoTask {
     Assert-TargetDirValid
     $scriptPath = Join-Path $TargetDir "update.ps1"
@@ -512,7 +730,14 @@ function Register-AutoTask {
     if ([string]::IsNullOrWhiteSpace($pwshExe)) {
         $pwshExe = "powershell.exe"
     }
-    $taskArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`" -Quiet -TargetDir `"$TargetDir`""
+    foreach ($p in @($pwshExe, $scriptPath, $TargetDir)) {
+        if ($p.IndexOf('"') -ge 0 -or $p -match '[\r\n]') {
+            throw "路径包含非法引号或换行符，已拒绝注册定时任务"
+        }
+    }
+    $quotedScript = Format-Win32Arg $scriptPath
+    $quotedTarget = Format-Win32Arg $TargetDir
+    $taskArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $quotedScript -Quiet -TargetDir $quotedTarget"
 
     $registered = $false
     if (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue) {
@@ -528,7 +753,7 @@ function Register-AutoTask {
     }
 
     if (-not $registered) {
-        $fullCmd = "`"$pwshExe`" $taskArgs"
+        $fullCmd = "$(Format-Win32Arg $pwshExe) $taskArgs"
         & schtasks.exe /Create /F /SC HOURLY /MO 6 /TN $TaskName /TR $fullCmd >$null 2>&1
         if ($LASTEXITCODE -ne 0) {
             throw "使用 schtasks.exe 注册定时任务失败 (退出码: $LASTEXITCODE)"
@@ -681,8 +906,8 @@ function Invoke-UpdateFlow {
             throw "检测到 .git 目录，但未找到 git 命令"
         }
         $dirty = (& git -C $TargetDir status --porcelain) -join "`n"
-        if (-not [string]::IsNullOrWhiteSpace($dirty) -and (-not $Force)) {
-            throw "检测到 Git 工作区存在未提交改动，已拒绝覆盖！请先 commit 或 stash 改动后再试（或明确使用 -Force）。"
+        if (-not [string]::IsNullOrWhiteSpace($dirty) -and $env:TGS_ALLOW_DIRTY -ne "1") {
+            throw "检测到 Git 工作区存在未提交改动，已拒绝覆盖！请先 commit 或 stash 改动后再试（如确需强制覆盖请设置 TGS_ALLOW_DIRTY=1）。"
         }
         $currentBranch = ((& git -C $TargetDir rev-parse --abbrev-ref HEAD) | Out-String).Trim()
         if ($currentBranch -eq $Branch -and [string]::IsNullOrWhiteSpace($dirty)) {
@@ -731,6 +956,14 @@ function Invoke-UpdateFlow {
         Invoke-HttpDownload -Url $ArchiveZipUrl -OutFile $zipPath -TimeoutSec 60
         Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
 
+        # 安全校验：禁止压缩包内包含符号链接 / 重解析点
+        $reparseItems = @(Get-ChildItem -LiteralPath $extractDir -Recurse -Force | Where-Object {
+            ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+        })
+        if ($reparseItems.Count -gt 0) {
+            throw "安全检查失败：解压包包含非法符号链接或重解析点，已中止覆盖。"
+        }
+
         $srcDir = $null
         if (Test-Path -LiteralPath (Join-Path $extractDir "manifest.json") -PathType Leaf) {
             $srcDir = $extractDir
@@ -746,6 +979,17 @@ function Invoke-UpdateFlow {
 
         if (-not $srcDir) {
             throw "解压包中未找到包含 manifest.json 的源码根目录，已中止"
+        }
+
+        $srcItem = Get-Item -LiteralPath $srcDir -Force
+        if (($srcItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "安全检查失败：解压包根目录为非法符号链接，已中止覆盖。"
+        }
+        $extractRootFull = [System.IO.Path]::GetFullPath($extractDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+        $srcDirFull = [System.IO.Path]::GetFullPath($srcDir)
+        if (($srcDirFull -ne [System.IO.Path]::GetFullPath($extractDir).TrimEnd('\', '/')) -and
+            (-not $srcDirFull.StartsWith($extractRootFull, [System.StringComparison]::OrdinalIgnoreCase))) {
+            throw "安全检查失败：源码根目录越界，已中止覆盖。"
         }
 
         foreach ($required in @("manifest.json", "popup.html", "background.js")) {

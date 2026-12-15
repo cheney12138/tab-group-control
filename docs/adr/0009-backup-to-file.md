@@ -329,3 +329,8 @@ cat ~/Downloads/tab_group_rule_bak.json | head -20
   `openStandalone()` 回到无参、`open-standalone` 消息不再携带 `pane` / `backup`；`main.js` 删掉
   一次性 URL 参数承接块（开设置页 → 切 tab → 抢焦点）与那两条「已在独立窗口打开」提示。
   Esc 关弹层的守卫留在 `main.js` 顶层（弹层叠在设置面板上，这一下只该关弹层）。
+
+## 后续演进（v1.5.1+）
+
+1. **可选本机桥接（Native Messaging 原地追加历史）**：新增 `native-host.sh` / `native-host.ps1` 本地助手，支持 `backup-append`、`backup-read`、`rules-append` 等动作。连接后点击导出直接原地追加到 `~/Downloads/tab_group_rule_bak.json`（在 `history[]` 中最多保留最近 50 份快照，单次读取上限 `MAX_BACKUP_READ_BYTES = 850000`），避免重复生成 `(1).json` 副本，恢复弹层也支持直接「读取默认备份」并切换历史版本回滚。未安装本机桥时仍静默降级为零依赖的 Blob `<a download>` + 面板内拖放/粘贴恢复弹层，且 **`manifest.json` 依然不请求 `"downloads"` 权限**。
+2. **远端 `manifest.json` 只读版本检查**：`src/bg/updater.js` 与 `src/features/updater.js` 仅向 GitHub 公开仓库的 `manifest.json` 发起只读 `GET` 请求比对版本号以提示更新；**用户标签页、分组规则、备份内容与外观偏好均不上传或离开本机**。

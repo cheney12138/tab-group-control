@@ -92,11 +92,11 @@ export function seedGroupOrder(keys = []) {
 export function remapGroupOrder(oldKey, newKey) {
   if (oldKey === newKey) return;
   const suffix = `|${oldKey}`;
-  // 撞车序号后缀(#2)不属于身份, 改名时要留在末尾
+  // 撞车序号后缀(#2)不属于身份, 改名时要留在末尾; 只剥离末尾 #\d+ 以免误伤组名里的 # (如 C# / Issue #123)
   const remap = (k) => {
-    const hash = k.indexOf('#');
-    const head = hash >= 0 ? k.slice(0, hash) : k;
-    const tail = hash >= 0 ? k.slice(hash) : '';
+    const m = k.match(/^(.*?)(#\d+)$/);
+    const head = m ? m[1] : k;
+    const tail = m ? m[2] : '';
     return head.endsWith(suffix)
       ? `${head.slice(0, head.length - suffix.length)}|${newKey}${tail}`
       : k;

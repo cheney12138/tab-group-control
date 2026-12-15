@@ -7,17 +7,13 @@
 // 做法: 假 chrome API + 真实 popup 页面。background 的合并动作在探针里用
 //       chrome.runtime.sendMessage 的 stub 模拟（按 merge-dup-groups 的消息契约改假状态），
 //       这样验的是"菜单 → 消息 → 重渲染"整条 popup 侧链路。
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-dup-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-dup', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 // 场景由 ?scene= 选: dup(同窗口两个 codedev) / cross(只有跨窗口同名)
 const INIT = () => {
@@ -260,6 +256,8 @@ const toast = await p.evaluate(() =>
   [...document.querySelectorAll('.push-msg')].map(x => x.textContent.trim()).join(' | '));
 chk('有「已合并」回报', /已合并「codedev」/.test(toast), toast);
 
-console.log(`\n结果: ${pass} passed, ${fail} failed`);
-await ctx.close();
+  console.log(`\n结果: ${pass} passed, ${fail} failed`);
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

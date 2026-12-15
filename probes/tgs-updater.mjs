@@ -17,10 +17,8 @@
 //      - Esc 只关闭弹层、设置面板保持打开
 //   7. 磁盘 manifest.json 版本高于运行时版本时：自动识别 diskReady，亮圆点、按钮变「重载到 v…」、弹层展示就绪横幅
 //   8. 恢复为已是最新后圆点熄灭、#openUpdateBtn 恢复「一键更新…」，零 pageerror / console.error
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
+import { launchExtension } from './_lib/harness.mjs';
+
 let pass = 0;
 let fail = 0;
 const chk = (name, ok, extra = '') => {
@@ -28,13 +26,13 @@ const chk = (name, ok, extra = '') => {
   console.log(`  ${ok ? '✓' : '✗'} ${name}${extra ? ' — ' + extra : ''}`);
 };
 
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-upd-${Date.now()}`, {
-  executablePath: EXE,
+const { ctx, sw, id, cleanup } = await launchExtension({
+  prefix: 'tgs-upd',
+  headless: false,
   viewport: { width: 480, height: 520 },
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'],
 });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+
+try {
 
 // 稳定种子，避免 background 冷启动回填覆盖
 await sw.evaluate(async () => {
@@ -537,5 +535,7 @@ chk('零 pageerror', pageErrors.length === 0, pageErrors.join(' | '));
 chk('零 console.error', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 console.log(`\n  ${pass} passed, ${fail} failed`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

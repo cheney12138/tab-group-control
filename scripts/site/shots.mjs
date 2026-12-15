@@ -1,19 +1,15 @@
-// snapshot.mjs — 从真实扩展导出渲染后的 DOM 快照(真实类名 + 真实结构 + favicon 内联)
-// 输出 site/assets/states.json: { stateName: bodyHTML }
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const fs = await import('node:fs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const OUT = '/Users/qianyuchen/tab-group-search/site/assets/states.json';
+// shots.mjs — 为产品展示页截取真实扩展弹窗截图(重度用户数据集)
+// 跑法: node scripts/site/shots.mjs  (截图输出到 site/shots/)
+// 数据集模拟"几十个标签 + 多个大分组"的重度使用场景, 内容全部为公开知名站点
+import path from 'node:path';
+import { REPO, launchExtension } from '../../probes/_lib/harness.mjs';
 
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-snap-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+const OUT = path.join(REPO, 'site/shots');
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-shot' });
+console.log('extension id:', id);
+try {
 
-// 与 shots.mjs 同一套数据集(公开站点, 重度场景)
+// ⚠️ addInitScript 会把函数序列化进页面上下文 — 必须自包含, 常量全部内联
 const FAKES = `(() => {
   const now = Date.now();
   const M = 60000, H = 3600000, D = 86400000;
@@ -23,6 +19,7 @@ const FAKES = `(() => {
   let id = 100;
   const T = (url, title, gid, ago) => mk(id++, url, title, gid, now - ago);
   const base = [
+    // ── 工作 (蓝, 12 个) ──
     T('https://github.com/cheney12138/tab-group-control', 'Tab Group Search · GitHub', 11, 2*M),
     T('https://github.com/facebook/react/pulls', 'Pull requests · facebook/react', 11, 15*M),
     T('https://stackoverflow.com/questions/pinyin-table', 'Stack Overflow · 拼音码点表实现思路', 11, 40*M),
@@ -35,10 +32,11 @@ const FAKES = `(() => {
     T('https://developer.chrome.com/docs/extensions/reference/api/tabGroups', 'Chrome Extensions · tabGroups API', 11, 4*D),
     T('https://webpack.js.org/configuration/', 'webpack · Configuration', 11, 5*D),
     T('https://vitejs.dev/guide/', 'Vite · 快速上手', 11, 6*D),
+    // ── 学习 (绿, 29 个 — 课程/文档重度场景) ──
     ...Array.from({ length: 29 }, (_, i) => {
       const items = [
         ['https://zh.javascript.info/', 'JavaScript Info · 现代 JavaScript 教程'],
-        ['https://leetcode.cn/problemset/all/', '力扣 · 题库'],
+        ['https://css-tricks.com/snippets/css/complete-guide-grid/', 'CSS-Tricks · A Complete Guide to Grid'],
         ['https://www.zhihu.com/question/elegant-code', '知乎 · 有哪些看似简单实则精妙的代码'],
         ['https://book.douban.com/subject/landing', '豆瓣 · 最近想读的书单'],
         ['https://zh.wikipedia.org/wiki/Chinese_input_method', 'Wikipedia · 中文输入法'],
@@ -46,16 +44,18 @@ const FAKES = `(() => {
         ['https://juejin.cn/post/frontend-perf', '掘金 · 前端性能优化清单'],
         ['https://sspai.com/post/efficiency-tools', '少数派 · 效率工具盘点 2026'],
         ['https://www.ruanyifeng.com/blog/weekly/', '阮一峰 · 科技爱好者周刊'],
-        ['https://css-tricks.com/snippets/css/complete-guide-grid/', 'CSS-Tricks · A Complete Guide to Grid'],
+        ['https://leetcode.cn/problemset/all/', '力扣 · 题库'],
         ['https://www.bilibili.com/video/cs-course', 'bilibili · 计算机科学导论'],
         ['https://developer.mozilla.org/docs/Web/CSS', 'MDN · CSS 参考'],
         ['https://regexr.com/', 'RegExr · 正则表达式学习'],
-        ['https://news.ycombinator.com/', 'Hacker News'],
+        ['https://www.khanacademy.org/math', 'Khan Academy · 数学'],
         ['https://eloquentjavascript.net/', 'Eloquent JavaScript · 在线书'],
+        ['https://vue3js.cn/', 'Vue3 中文文档 · 组合式 API'],
         ['https://www.freecodecamp.org/learn', 'freeCodeCamp · 课程'],
         ['https://github.com/trending', 'GitHub · Trending 本周热门'],
-        ['https://caniuse.com/flexbox', 'Can I Use · Flexbox 兼容性'],
+        ['https://news.ycombinator.com/', 'Hacker News'],
         ['https://stackoverflow.com/questions/css-center', 'Stack Overflow · 如何居中对齐'],
+        ['https://caniuse.com/flexbox', 'Can I Use · Flexbox 兼容性'],
         ['https://developer.mozilla.org/docs/Web/API/Fetch_API', 'MDN · Fetch API'],
         ['https://zh.javascript.info/promise-basics', 'JavaScript Info · Promise 基础'],
         ['https://www.zhihu.com/question/how-to-learn', '知乎 · 如何系统地学习一门新语言'],
@@ -63,20 +63,20 @@ const FAKES = `(() => {
         ['https://zh.wikipedia.org/wiki/Unicode', 'Wikipedia · Unicode'],
         ['https://juejin.cn/post/rust-wasm', '掘金 · Rust 编译到 WASM 实战'],
         ['https://sspai.com/post/keyboard-maestro', '少数派 · Keyboard Maestro 指南'],
-        ['https://www.khanacademy.org/math', 'Khan Academy · 数学'],
-        ['https://vue3js.cn/', 'Vue3 中文文档 · 组合式 API'],
         ['https://www.ruanyifeng.com/blog/2026/ai-coding', '阮一峰 · AI 编程的边界'],
       ];
       const it = items[i % items.length];
       const ago = [30*M, 1*H, 3*H, 7*H, 21*H, 26*H, 2*D, 3*D, 5*D][i % 9];
-      return T(it[0] + (i > 28 ? '' : '?t=' + i), it[1], 22, ago);
+      return T(it[0] + '?t=' + i, it[1], 22, ago);
     }),
+    // ── 娱乐 (橙, 6 个) ──
     T('https://www.bilibili.com/v/popular', 'bilibili · 每周必看视频榜', 33, 50*M),
     T('https://music.163.com/discover', '网易云音乐 · 每日推荐', 33, 90*M),
     T('https://www.youtube.com/playlist?list=WL', 'YouTube · 稍后再看', 33, 5*H),
     T('https://www.douban.com/group/explore', '豆瓣 · 小组热门话题', 33, 26*H),
     T('https://weibo.com/hot/search', '微博 · 热搜榜', 33, 2*D),
     T('https://www.xiaohongshu.com/explore', '小红书 · 发现', 33, 4*D),
+    // ── Others (未分组, 33 个) ──
     ...Array.from({ length: 33 }, (_, i) => {
       const items = [
         ['https://www.weather.com.cn', '天气预报 · 15 天趋势'],
@@ -97,8 +97,12 @@ const FAKES = `(() => {
     }),
   ];
   base[0].active = true;
-  const music = base.find(t => t.title.includes('网易云音乐')); if (music) music.audible = true;
-  const wiki = base.find(t => t.title.includes('Wikipedia · 中文输入法')); if (wiki) wiki.discarded = true;
+  // 娱乐组第一个在播
+  const music = base.find(t => t.title.includes('网易云音乐'));
+  if (music) music.audible = true;
+  // 学习组 Wikipedia 休眠
+  const wiki = base.find(t => t.title.includes('Wikipedia · 中文输入法'));
+  if (wiki) wiki.discarded = true;
   const groups = [
     { id: 11, title: '工作', color: 'blue', windowId: 1 },
     { id: 22, title: '学习', color: 'green', windowId: 1 },
@@ -177,11 +181,10 @@ async function openPopup(theme = 'linear', accent = 'blue') {
     window.__TGS_SKIP_SWITCH = true;
     eval(fakes);
   }, { th: theme, ac: accent, fakes: FAKES });
-  await p.emulateMedia({ colorScheme: 'light' });
   await p.goto(`chrome-extension://${id}/popup.html`);
   await p.waitForSelector('.tab-item', { timeout: 10000 });
-  await p.waitForTimeout(500);
-  // 强制切回分组视图(视图偏好会被 localStorage 记住, 前面的 recent/window 抓取会污染后续主题快照)
+  await p.waitForTimeout(450);
+  // 强制切回分组视图(视图偏好会被 localStorage 记住, 前一轮可能切走过)
   await p.evaluate(() => {
     const btn = [...document.querySelectorAll('.view-tab')].find(b => b.textContent.trim() === '分组');
     if (btn && !btn.classList.contains('active')) btn.click();
@@ -189,131 +192,72 @@ async function openPopup(theme = 'linear', accent = 'blue') {
   await p.waitForTimeout(250);
   return p;
 }
+const shot = (p, name) => p.screenshot({ path: `${OUT}/${name}.png` });
 
-// 把 favicon 的 chrome-extension:// 地址内联成 data URI(页面离开扩展后仍可用)
-async function inlineFavicons(p) {
-  await p.evaluate(async () => {
-    const imgs = [...document.querySelectorAll('img')];
-    for (const img of imgs) {
-      const src = img.getAttribute('src') || '';
-      if (!src.startsWith('chrome-extension://')) continue;
-      try {
-        const r = await fetch(src);
-        const b = await r.blob();
-        const dataUrl = await new Promise(res => {
-          const fr = new FileReader();
-          fr.onload = () => res(fr.result);
-          fr.readAsDataURL(b);
-        });
-        img.setAttribute('src', dataUrl);
-      } catch (e) { img.removeAttribute('src'); }
-    }
-    // 背景图里的 blob/extension 资源也清掉(主题纹理是 data URI, 无需处理)
-  });
-}
-
-// 把 DOM 的实时状态固化成 attribute —— innerHTML 不会带 input.value / checkbox.checked
-async function freezeFormState(p) {
-  await p.evaluate(() => {
-    document.querySelectorAll('input').forEach(el => {
-      if (el.type === 'checkbox' || el.type === 'radio') {
-        if (el.checked) el.setAttribute('checked', ''); else el.removeAttribute('checked');
-      } else {
-        el.setAttribute('value', el.value);
-      }
-    });
-    document.querySelectorAll('textarea').forEach(el => { el.textContent = el.value; });
-    document.querySelectorAll('select').forEach(el => {
-      [...el.options].forEach(o => { o.selected = (o.value === el.value); });
-    });
-    // 开关的视觉由 checked 伪类驱动, 已由上面的 attribute 接管
-  });
-}
-
-async function grab(p, name) {
-  await freezeFormState(p);
-  await inlineFavicons(p);
-  const html = await p.evaluate(() => document.body.innerHTML);
-  const theme = await p.evaluate(() => document.documentElement.dataset.theme || 'linear');
-  const accent = await p.evaluate(() => document.documentElement.dataset.accent || '');
-  const dark = await p.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
-  return { name, theme, accent, dark, html };
-}
-
-const out = {};
-
-// 1. 分组视图(默认)
-{
-  const p = await openPopup();
-  out.group = await grab(p, 'group');
-  // 拼音搜索态
-  await p.fill('#search', 'zhihu');
-  await p.waitForTimeout(350);
-  out.search = await grab(p, 'search');
-  await p.fill('#search', '/b');
-  await p.waitForTimeout(350);
-  out.bookmarks = await grab(p, 'bookmarks');
-  await p.close();
-  console.log('✓ group / search / bookmarks');
-}
-// 2. 最近使用 + 当前窗口
-{
-  const p = await openPopup();
-  await p.evaluate(() => { [...document.querySelectorAll('.view-tab')].find(b => b.textContent.trim() === '最近使用')?.click(); });
-  await p.waitForTimeout(350);
-  out.recent = await grab(p, 'recent');
-  await p.evaluate(() => { [...document.querySelectorAll('.view-tab')].find(b => b.textContent.trim() === '当前窗口')?.click(); });
-  await p.waitForTimeout(350);
-  out.window = await grab(p, 'window');
-  await p.close();
-  console.log('✓ recent / window');
-}
-// 3. 设置: 规则编辑器 / 已归档
-{
-  const p = await openPopup();
-  await p.locator('#settingsBtn').click();
-  await p.waitForTimeout(500);
-  out.settingsRules = await grab(p, 'settingsRules');
-  await p.evaluate(() => { [...document.querySelectorAll('.settings-tab')].find(b => b.textContent.includes('归档'))?.click(); });
-  await p.waitForTimeout(400);
-  out.settingsArchives = await grab(p, 'settingsArchives');
-  await p.close();
-  console.log('✓ settingsRules / settingsArchives');
-}
-// 4. 三套主题(分组视图)
-for (const th of ['linear', 'ink', 'sky']) {
-  const p = await openPopup(th);
-  out['theme_' + th] = await grab(p, 'theme_' + th);
-  await p.close();
-  console.log('✓ theme', th);
-}
-// 5. 暗色(linear)
+// ── 1. Hero: 分组视图(默认) ──
+{ const p = await openPopup(); await shot(p, 'hero-popup'); await p.close(); console.log('✓ hero-popup'); }
+// ── 2. Hero: 深色 ──
 {
   const p = await openPopup();
   await p.emulateMedia({ colorScheme: 'dark' });
-  await p.reload();
-  await p.waitForSelector('.tab-item', { timeout: 10000 });
-  await p.waitForTimeout(500);
-  out.theme_linear_dark = await grab(p, 'theme_linear_dark');
-  await p.close();
-  console.log('✓ theme linear dark');
+  await p.reload(); await p.waitForSelector('.tab-item', { timeout: 10000 });
+  await p.waitForTimeout(450);
+  await shot(p, 'hero-popup-dark');
+  await p.close(); console.log('✓ hero-popup-dark');
 }
-// 6. 右键菜单(单独: 菜单是 JS 动态插入 body 的)
+// ── 3. 当前窗口视图 ──
+{
+  const p = await openPopup();
+  await p.locator('.view-tab', { hasText: '当前窗口' }).click().catch(async () => {
+    await p.evaluate(() => { [...document.querySelectorAll('.view-tab')].find(b => b.textContent.includes('当前窗口'))?.click(); });
+  });
+  await p.waitForTimeout(300);
+  await shot(p, 'view-window');
+  await p.close(); console.log('✓ view-window');
+}
+// ── 4. 搜索命中(拼音 zhihu) ──
+{ const p = await openPopup(); await p.fill('#search', 'zhihu'); await p.waitForTimeout(350); await shot(p, 'search-pinyin'); await p.close(); console.log('✓ search-pinyin'); }
+// ── 5. 命令模式 /b ──
+{ const p = await openPopup(); await p.fill('#search', '/b'); await p.waitForTimeout(350); await shot(p, 'cmd-bookmarks'); await p.close(); console.log('✓ cmd-bookmarks'); }
+// ── 6. 右键菜单(学习组第一行, 29 标签大组) ──
 {
   const p = await openPopup();
   const row = p.locator('.tab-item', { hasText: 'JavaScript Info' }).first();
-  await row.scrollIntoViewIfNeeded();
-  await p.waitForTimeout(200);
   const box = await row.boundingBox();
   await p.mouse.click(box.x + 200, box.y + box.height / 2, { button: 'right' });
   await p.waitForSelector('.ctx-menu', { timeout: 5000 }).catch(() => {});
   await p.waitForTimeout(350);
-  out.contextmenu = await grab(p, 'contextmenu');
-  await p.close();
-  console.log('✓ contextmenu');
+  await shot(p, 'contextmenu');
+  await p.close(); console.log('✓ contextmenu');
 }
+// ── 7. 设置: 规则编辑器 ──
+{
+  const p = await openPopup();
+  await p.locator('#settingsBtn').click();
+  await p.waitForTimeout(450);
+  await shot(p, 'settings-rules');
+  await p.close(); console.log('✓ settings-rules');
+}
+// ── 8. 设置: 已归档 ──
+{
+  const p = await openPopup();
+  await p.locator('#settingsBtn').click();
+  await p.waitForTimeout(450);
+  const tab = p.locator('.settings-tab', { hasText: '归档' });
+  if (await tab.count()) { await tab.first().click(); await p.waitForTimeout(300); }
+  await shot(p, 'settings-archives');
+  await p.close(); console.log('✓ settings-archives');
+}
+// ── 9~11. 三套主题 ──
+for (const [name, theme, accent] of [['theme-linear','linear','blue'], ['theme-ink','ink','blue'], ['theme-sky','sky','blue']]) {
+  const p = await openPopup(theme, accent);
+  await shot(p, name);
+  await p.close(); console.log('✓', name);
+}
+// ── 12. 突出色: 玫红 ──
+{ const p = await openPopup('linear', 'rose'); await shot(p, 'accent-rose'); await p.close(); console.log('✓ accent-rose'); }
 
-fs.writeFileSync(OUT, JSON.stringify(out, null, 1));
-const size = fs.statSync(OUT).size;
-console.log('states.json', (size / 1024).toFixed(1) + 'KB', Object.keys(out).join(', '));
-await ctx.close();
+} finally {
+  await cleanup();
+}
+console.log('done');

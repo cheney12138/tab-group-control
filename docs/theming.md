@@ -2,14 +2,15 @@
 
 加新主题时按此表逐项勾(契约原文见 `docs/adr/0003-theming-protocol.md`)。
 已落地: linear(默认) / ink(水墨) / sky(蓝天颗粒)。
+样式表统一存放于 `styles/`（`styles/tokens.css` 放度量基座、`styles/base.css` / `styles/panels.css` / `styles/reduced-motion.css` 放基础与面板结构、各主题声明收在 `styles/themes/{linear,ink,sky}.css`）。
 
 ## 必做(强制义务)
 
 - [ ] **挑主题名**(短 kebab,如 `ink`),声明 `color-scheme`(亮/亮暗双 facet——暗色变体务必做 `data-theme` 内部 media 分支,不开新主题名;固定亮色主题如 ink/sky 声明 `light` 即可)
-- [ ] **全量视觉系统 token 赋值**:`--bg --surface --fill --fill-2 --text --text-2 --text-3 --placeholder --hairline --header-line --hover --accent --accent-hi --on-accent --knob-bg --tint --tint-2 --ring --active-bg --active-shadow --multi-active-bg --danger --danger-solid --danger-bg --amber --seg-active --seg-shadow --header-bg --header-hover --pop-bg --shadow-pop --dot-ring --btn-2 --media-btn-bg --media-btn-shadow --push-shadow --search-bg --search-bg-focus --plate-bg --scrollbar --scrollbar-hover --tag-*-c/--tag-*-bg(5 组) --sleep-c --card-shadow --card-shadow-hover`
-- [ ] **5 个 accent 变体值**(变体仍须全量定义 —— 契约要求; 但按现行产品策略**只有 linear 在设置页暴露可选项**, 其余主题在 `settings.js` 的 `FIXED_ACCENT` 里锁一个设计色并隐藏整行):`[data-accent="blue|cyan|green|orange|rose"]` 下各自的 `--accent/--accent-hi`(及暗色 facet 的对应值)
+- [ ] **全量视觉系统 token 赋值**:`--bg --surface --fill --fill-2 --text --text-2 --text-3 --placeholder --border-subtle --hairline --border-strong --header-line --hover --accent --accent-hi --on-accent --knob-bg --tint --tint-2 --ring --active-bg --active-shadow --multi-active-bg --danger --danger-solid --danger-bg --amber --seg-active --seg-shadow --header-bg --header-hover --pop-bg --shadow-pop --dot-ring --btn-2 --media-btn-bg --media-btn-shadow --push-shadow --search-bg --search-bg-focus --plate-bg --scrollbar --scrollbar-hover --tag-*-c/--tag-*-bg(5 组) --sleep-c --card-shadow --card-shadow-hover`
+- [ ] **5 个 accent 变体值**(变体仍须全量定义 —— 契约要求; 但按现行产品策略**只有 linear 在设置页暴露可选项**, 其余主题在 `src/core/colors.js` 的 `THEME_ASSETS.<name>.fixedAccent`（ADR-0003 Q6）里锁一个设计色并由 `settings.js` 隐藏整行):`[data-accent="blue|cyan|green|orange|rose"]` 下各自的 `--accent/--accent-hi`(及暗色 facet 的对应值)
 - [ ] **9 色 Chrome 组色映射**:`grey blue red yellow green pink purple cyan orange` 各配一个主题内色号,加进 `src/core/colors.js`
-- [ ] **THEME_ASSETS 加一行**:`<name>: { groupColors, ...视觉资产开关 }`,JS 侧即自动接管,不许加 `dataset.theme ===` 比较
+- [ ] **THEME_ASSETS 加一行**:`<name>: { groupColors, fixedAccent?, ...视觉资产开关 }`,JS 侧即自动接管,不许加 `dataset.theme ===` 比较
 - [ ] **设置页主题下拉加 option**(`optTheme`)
 - [ ] **固定亮色主题**:若该主题不跟随系统深色,须把自己加进顶部 `@media (prefers-color-scheme: dark)` 图标反色规则的 `:not([data-theme="..."])` 排除链(否则系统深色下彩色 PNG 图标会被反色)
 
@@ -23,19 +24,19 @@
 | 资产 | 主题 | 位置 | 为什么需要动骨架 |
 |---|---|---|---|
 | 晕染墨团计数角标 | ink | `colors.js buildInkBleedSvg` + `.group-count::before` | 墨团需超出徽标本体的溢出画布 |
-| 归档卡左侧「晕染点」 | ink / sky | `THEME_ASSETS.<name>.blotSvg` + `.archive-dot::before` | 主题自备的溢出色斑要超出 7px 圆点本体的画布(点被放大到 14px);渲染分支由资产表 `blotSvg` 驱动,非主题判断。ink=墨点(`buildInkBleedSvg`: 圆晕 + 墨滴, multiply), sky=云朵群(`buildSkyBleedSvg`: 五瓣积云 + 逐瓣高光 + 顶亮/底影体积 + 柔霾);未备 `blotSvg` 的主题(linear)保持纯色圆点 |
+| 归档卡左侧「晕染点」 | ink / sky | `THEME_ASSETS.<name>.blotSvg` + `.archive-dot::before` | 主题自备的溢出色斑要超出 7px 圆点本体的画布(ink 点放大到 14px，sky 为 12px);渲染分支由资产表 `blotSvg` 驱动,非主题判断。ink=墨点(`buildInkBleedSvg`: 圆晕 + 墨滴, multiply), sky=云朵群(`buildSkyBleedSvg`: 五瓣积云 + 逐瓣高光 + 顶亮/底影体积 + 柔霾);未备 `blotSvg` 的主题(linear)保持纯色圆点 |
 | 笔锋渐隐分组竖线 | ink | `.group-dot` mask-image | 笔锋渐隐靠 mask 裁切 |
 | 媒体蒙层整行宣纸羽化 | ink | `.tab-item.has-media .media-overlay` | linear 是中央浮钮,水墨是整行右起蒙层,定位模型不同 |
 | 顶部 Tab 滑块挑出 | ink | `tabSliderExtra`(dom.js) | 两端挑出文字营造舒展留白 |
 | 搜索框毛笔长横 | ink | `.search-ink-stroke` SVG | 主题独有装饰件,linear 无对应物 |
-| 天空顶栏带(渐变+颗粒+反白) | sky | `.search-plate` 背景 + `.view-tab`/`.view-tabs .tab-slider` 反白 | 顶栏要读成「天空」,文字/图标须在天空层局部反白;这是与另三主题的骨架级分野,不是配色差异 |
+| 天空顶栏带(渐变+颗粒+反白) | sky | `.search-plate` 背景 + `.view-tab`/`.view-tabs .tab-slider` 反白 | 顶栏要读成「天空」,文字/图标须在天空层局部反白;这是与其他主题的骨架级分野,不是配色差异 |
 | 天空自溶(色层 mask) | sky | `.search-plate`(透明底 + `padding-bottom:34px` 天际线余量) / `::before`(颗粒+柔光+渐变, 自身 mask 溶底) | 只有独立元素能单独上 mask(直接 mask 容器会把搜索框/Tab 一起淡掉);天空要在**没有分割线**的前提下溶进云里 |
-| 列表上提(收留白不收云) | sky | `#results { margin-top: -18px }` | 天际线留白要收, 但云层厚度不能减 —— 只能把列表拽进天空尾部; 天空带 z-index(6) 高于 sticky 组头(5), 但该高度已被 mask 成全透明, 不遮内容 |
+| 列表上提(收留白不收云) | sky | `#results { margin-top: -18px }` | 天际线留白要收, 但云层厚度不能减 —— 只能把列表拽进天空尾部; `.group-header` 为 `position: relative; z-index: 2`（非 sticky）, 而天空底部已被 mask 成全透明, 不遮内容 |
 | 胶片噪点(共享 `--grain`) | ink | `body::before`(hard-light 0.22) | 纸底很亮, overlay/multiply 在亮端增益极低(overlay 在 0.92 底上仅 0.16), 颗粒几乎看不出; hard-light 亮底增益≈1, 低不透明度即可出颗粒且不压暗。**强度上限 std≈3**: hard-light 在亮底只往暗侧发力(暗侧增益 2*base≈1.8, 亮侧仅 0.16), 出的是深色暗斑; ink 的纸是一整片扁平暖白, 没有明暗层次可以融合暗斑, 超限直读成"脏"。实测 0.5→std 6.8(脏) / 0.35→4.8(偏脏) / 0.22→3.0(采用)。**原 3px 纸纹点阵已删** —— 规则点阵会把细颗粒藏掉, 两层叠一起读成布纹 |
 | 手绘云缘分隔线 | sky | `.group-header::before` | linear 是 1px 两端渐隐直线,本主题是 2px 圆头手绘曲线,高度 +1px(绝对定位,不动布局) |
 | 胶片颗粒底纹 | sky | `body::before`(feTurbulence + overlay) | 颗粒是本主题签名资产;ink 已有 `body::before` 纹理先例 |
 
-| 快捷键键帽 `.kbd`(帮助卡速查表) | linear / ink / sky | `.kbd` 基座 + 各主题块 | 2026-10-14 用户口径:"这部分字体有点丑"。病根是一张小卡里挤了**三种字体**(宋体标题 + 无衬线正文 + 加粗等宽键位), 且键位只是粗字、没有形状, 整列读成一堵字墙。现在键位统一套 `.kbd`、正文降到常规字重, **每套主题给它自己的形状与字面**: linear = 方角(6px)浅灰底 + 等宽键帽; sky = 全圆角药丸(它的圆语言) + 等宽/宋体兜底; ink = **不用键帽**, 键位改宋体(墨纸上的一块等宽灰底键帽是"外来件"), 行间给一条极淡的分隔线像账本。正文在 ink 下仍留信息层(无衬线, 保证小字号可读) —— 这是对"宋体只上气质层"的一处**有意例外**, 理由写在 popup.html 那段注释里 |
+| 快捷键键帽 `.kbd`(帮助卡速查表) | linear / ink / sky | `.kbd` 基座 + 各主题块 | 2026-10-14 用户口径:"这部分字体有点丑"。病根是一张小卡里挤了**三种字体**(宋体标题 + 无衬线正文 + 加粗等宽键位), 且键位只是粗字、没有形状, 整列读成一堵字墙。现在键位统一套 `.kbd`、正文降到常规字重, **每套主题给它自己的形状与字面**: linear = 方角(6px)浅灰底 + 等宽键帽; sky = 全圆角药丸(它的圆语言) + 等宽/宋体兜底; ink = **不用键帽**, 键位改宋体(墨纸上的一块等宽灰底键帽是"外来件"), 行间给一条极淡的分隔线像账本。正文在 ink 下仍留信息层(无衬线, 保证小字号可读) —— 这是对"宋体只上气质层"的一处**有意例外**, 理由写在 `styles/` 对应注释里 |
 
 ## 新增共享组件时的反向义务(每套主题都要出样式)
 
@@ -59,7 +60,7 @@ sky 的色值全部由参考图(蓝天+白云+白线稿+重颗粒,2432×1018)逐
 4. **云白纪律** —— 云面一律蓝调白(`#E4EAF7` / `#F2F5FC`,B 通道最高);禁中性白、禁纯白。
 5. **纯白纪律** —— `#FFFFFF` 只给线稿与天空层上的文字/图标;云面与正文禁用纯白。
 6. **线稿纪律** —— 装饰线 1–2px、圆头(`stroke-linecap: round`)、允许曲率不完美;禁直线硬边与工业等宽硬角。
-7. **留白纪律** —— 不叠纹理图案(区别于 ink 宣纸点阵/y2k 织纹)、不给云面加边框盒,层级只用极淡蓝调阴影。
+7. **留白纪律** —— 不叠纹理图案(区别于 ink 宣纸肌理)、不给云面加边框盒,层级只用极淡蓝调阴影。
 8. **反简笔纪律** —— 云/光等自然元素一律「大尺度 + 不对称 + 模糊化开」;禁止任何等距重复的几何小图形(小扇贝、小圆点边框、等宽波浪)当装饰 —— 那是简笔画,不是天气。云只准出现在天空带,不准下到列表。
 9. **自溶纪律(最重要的过渡规则)** —— 天空与云的交界**只准由天空层自己 mask 溶解**(`.search-plate::before` 上“上实下虚 + 湍流破形”的 mask),**禁止“先铺蓝、再在上面盖一层白云形状”** —— 后者不管形状多柔,都会留下那道云团的边 = 用户眼里的“底线”。判定方法: 把截面灰度曲线画出来, 只要中间出现一个“平台/拐点”(而不是单调下降), 就是盖子不是溶解。
    - **mask 的 shape 必须外扩到 viewBox 之外**(`x`/`y` 取负、`width`/`height` 超出): mask 会铺满元素, 若 shape 边缘与元素边缘重合, 湍流位移会把 shape 的**四条边**全抖出缺口, 顶部/左右于是漏出容器底色(实测踩坑: 天空像被咬了一圈, 只剩底部该有的不规则)。外扩后可视区四边都落在 shape 内部, 只有底部那条渐变边界被破形。

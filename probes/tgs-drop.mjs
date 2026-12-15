@@ -1,17 +1,12 @@
 // tgs-drop.mjs (重建) — 入场动效断言:
-// ①揭纱(results-ink: opacity+scale, 无 filter) ②row-settle 0.5s ③级联压缩 650ms ④节拍单调
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-drp-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+// ①揭纱(results-ink: opacity, 无 filter/scale) ②row-settle 0.5s ③级联压缩 650ms ④节拍单调
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-drp' });
 let pass = 0, fail = 0;
 const chk = (n, ok) => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}`); };
 
+try {
 const page = await ctx.newPage();
 await page.addInitScript(() => {
   localStorage.setItem('tgs-theme', 'ink');
@@ -47,16 +42,45 @@ const probe = await page.evaluate(() => {
 });
 chk(`动画名 row-settle(${probe.name} ${probe.dur})`, probe.name === 'row-settle' && probe.dur === '0.5s');
 
-// ② 揭纱动画: results-ink 挂上, from 有 scale 无 filter
+// ② 揭纱动画: results-ink 挂上, 纯透明度渐现(v1.5.0 移除 scale 避免文字模糊, 且无 filter)
 const ink = await page.evaluate(() => {
   const el = document.querySelector('#results');
+  let ruleFrom = null;
+  for (const s of document.styleSheets) {
+    let rules;
+    try { rules = s.cssRules; } catch { continue; }
+    for (const r of rules || []) {
+      if (r.type === CSSRule.KEYFRAMES_RULE && r.name === 'results-ink') {
+        const kfs = [...(r.cssRules || [])];
+        const fromRule = kfs.find((k) => k.keyText === '0%' || k.keyText === 'from') || kfs[0];
+        if (fromRule) {
+          const op = parseFloat(fromRule.style.opacity);
+          ruleFrom = {
+            opacity: Number.isFinite(op) ? op : 1,
+            hasFilter: Boolean(fromRule.style.filter) || /\bfilter\b/i.test(r.cssText),
+            hasScale: Boolean(fromRule.style.scale) || /\bscale\b/i.test(r.cssText),
+          };
+        }
+      }
+    }
+  }
   const kf = el.getAnimations().find(x => x.animationName === 'results-ink')
     ?.effect.getKeyframes().find(k => k.offset === 0);
-  return { has: el.classList.contains('ink-in'), name: getComputedStyle(el).animationName,
-    fromFilter: kf?.filter ?? '无', fromScale: kf?.transform ?? '无' };
+  return {
+    has: el.classList.contains('ink-in'),
+    name: getComputedStyle(el).animationName,
+    filter: kf?.filter ?? '无',
+    ruleFrom,
+  };
 });
-chk(`揭纱挂上(${ink.name}, from ${ink.fromScale}, filter ${ink.fromFilter})`,
-    ink.has && ink.name === 'results-ink' && ink.fromFilter === '无' && ink.fromScale.includes('scale'));
+chk(`揭纱挂上(${ink.name}, opacity=${ink.ruleFrom?.opacity}, filter ${ink.filter})`,
+    ink.has
+    && ink.name === 'results-ink'
+    && ink.filter === '无'
+    && ink.ruleFrom !== null
+    && ink.ruleFrom.opacity < 1
+    && !ink.ruleFrom.hasFilter
+    && !ink.ruleFrom.hasScale);
 
 // ③ 级联压缩 + 节拍
 const delays = await page.evaluate(() =>
@@ -68,5 +92,7 @@ chk(`行间节拍 ≥ 10ms(47 行真实列表 13.8ms; 此处 ${Math.min(...diffs
 chk('顺序保持(DOM 序延迟单调不减)', delays.every((d, i) => i === 0 || d >= delays[i - 1]));
 
 console.log(`\n  ${pass} passed, ${fail} failed`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

@@ -4,17 +4,13 @@
 //     ③ ⌘⌫ 多选跨组整组选中 → 那个组的头跟着收
 //     ④ 收起期间头还在 DOM(节点随重渲染退场), 演完重绘后头消失
 //     ⑤ 减弱动态效果 → 不演, 直接重绘
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-ghc-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-ghc', headless: false });
 let pass = 0, fail = 0;
 const chk = (n, ok, extra = '') => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}${extra ? ' — ' + extra : ''}`); };
+
+try {
 
 // 数据: 组 11「素材」3 行 / 组 22「其他」1 行(单行删除清空组的主角) / 组 33「孤组」2 行
 const INIT = ({ reduceMotion = false } = {}) => {
@@ -170,6 +166,8 @@ const moveCursorTo = async (p, tabId) => {
   await p.close();
 }
 
-await ctx.close();
+} finally {
+  await cleanup();
+}
 console.log(`\n结果: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

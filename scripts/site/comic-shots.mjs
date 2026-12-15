@@ -1,11 +1,12 @@
 // comic-shots.mjs — 演示页第 7 屏(归档 · 漫画分镜)视觉自测
-// 跑法: node probes/comic-shots.mjs   (截图落到 /tmp/comic-*.png)
+// 跑法: node scripts/site/comic-shots.mjs   (截图落到 /tmp/comic-*.png)
 // 检查点: 四档视口下三格排布/缩放、控制台报错、横向溢出、R 重播与中途离开
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { REPO, EXE, loadPlaywright } from '../../probes/_lib/harness.mjs';
 
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const URL = 'file:///Users/qianyuchen/tab-group-search/site/demo.html';
+const { chromium } = await loadPlaywright();
+const URL = pathToFileURL(path.join(REPO, 'site/demo.html')).href;
 const VPS = [
   { width: 1440, height: 900 },
   { width: 1280, height: 720 },

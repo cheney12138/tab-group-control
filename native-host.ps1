@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $MaxMsgBytes = 524288
-$MaxBackupReadBytes = 450000
+$MaxBackupReadBytes = 850000
 $MaxHistoryEntries = 50
 $BackupFileName = "tab_group_rule_bak.json"
 $RulesFileName = "tab-group-rules.json"
@@ -21,6 +21,15 @@ function Import-UpdaterEnv {
     if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
         return
     }
+    $proxyKeys = @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+    $hadProcessProxy = $false
+    foreach ($pKey in $proxyKeys) {
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($pKey, "Process"))) {
+            $hadProcessProxy = $true
+            break
+        }
+    }
+    $loadedProxyFromFile = $false
     $allowed = @(
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
         "http_proxy", "https_proxy", "all_proxy", "no_proxy"
@@ -35,6 +44,9 @@ function Import-UpdaterEnv {
 
         $key = $line.Substring(0, $idx).Trim()
         if ($allowed -notcontains $key) { continue }
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key, "Process"))) {
+            continue
+        }
 
         $val = $line.Substring($idx + 1)
         if ($val.Length -ge 2) {
@@ -45,6 +57,12 @@ function Import-UpdaterEnv {
             }
         }
         [Environment]::SetEnvironmentVariable($key, $val, "Process")
+        if (($proxyKeys -contains $key) -and (-not [string]::IsNullOrWhiteSpace($val))) {
+            $loadedProxyFromFile = $true
+        }
+    }
+    if ((-not $hadProcessProxy) -and $loadedProxyFromFile) {
+        [Environment]::SetEnvironmentVariable("TGS_PROXY_FROM_ENV_FILE", "1", "Process")
     }
 }
 
@@ -102,7 +120,8 @@ function Invoke-UpdatePs1 {
 
     $argList = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $UpdatePs1) + $ExtraArgs
     $quotedArgs = ($argList | ForEach-Object {
-        '"' + ($_ -replace '"', '\"') + '"'
+        $escaped = $_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
+        '"' + $escaped + '"'
     }) -join " "
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -200,7 +219,11 @@ function Get-BackupDir {
     } else {
         Join-Path (Get-HomeDir) "Downloads"
     }
-    return [System.IO.Path]::GetFullPath($raw).TrimEnd('\', '/')
+    $full = [System.IO.Path]::GetFullPath($raw)
+    if ($full.Length -gt 3) {
+        $full = $full.TrimEnd('\', '/')
+    }
+    return $full
 }
 
 function Format-DisplayPath {
@@ -638,7 +661,7 @@ function Invoke-RulesAppend {
 function Invoke-BridgeRequest {
     param($Req)
 
-    if (-not ($Req -is [PSCustomObject])) {
+    if (-not (Test-PlainObject $Req)) {
         return [ordered]@{ ok = $false; error = "无效请求" }
     }
     if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
@@ -648,8 +671,8 @@ function Invoke-BridgeRequest {
         return [ordered]@{ ok = $false; error = "目标目录缺少 update.ps1" }
     }
 
-    $actionProp = $Req.PSObject.Properties["action"]
-    $action = if ($actionProp) { [string]$actionProp.Value } else { "" }
+    $actionVal = Get-ObjectProperty -Obj $Req -Name "action"
+    $action = if ($null -ne $actionVal) { [string]$actionVal } else { "" }
 
     if ($action -eq "ping") {
         $call = Invoke-UpdatePs1 -ExtraArgs @("-Status", "-Json", "-TargetDir", $TargetDir)
@@ -673,8 +696,8 @@ function Invoke-BridgeRequest {
 
     if ($action -eq "update") {
         $args = @("-Json")
-        $forceProp = $Req.PSObject.Properties["force"]
-        if ($forceProp -and ($forceProp.Value -is [bool]) -and [bool]$forceProp.Value) {
+        $forceVal = Get-ObjectProperty -Obj $Req -Name "force"
+        if (($forceVal -is [bool]) -and [bool]$forceVal) {
             $args += "-Force"
         }
         $args += @("-TargetDir", $TargetDir)
@@ -699,11 +722,11 @@ function Invoke-BridgeRequest {
     }
 
     if ($action -eq "set-auto") {
-        $enabledProp = $Req.PSObject.Properties["enabled"]
-        if (-not $enabledProp -or -not ($enabledProp.Value -is [bool])) {
+        $enabledVal = Get-ObjectProperty -Obj $Req -Name "enabled"
+        if (-not ($enabledVal -is [bool])) {
             return [ordered]@{ ok = $false; error = "无效请求: enabled 必须为布尔值" }
         }
-        $enabled = [bool]$enabledProp.Value
+        $enabled = [bool]$enabledVal
         $flag = if ($enabled) { "-Auto" } else { "-Unauto" }
         $call = Invoke-UpdatePs1 -ExtraArgs @($flag, "-Json", "-TargetDir", $TargetDir)
         if ($null -eq $call.Result) {
@@ -766,7 +789,7 @@ while ($true) {
         continue
     }
 
-    if (-not ($reqObj -is [PSCustomObject])) {
+    if (-not (Test-PlainObject $reqObj)) {
         Send-NativeMessage ([ordered]@{ ok = $false; error = "无效请求" })
         continue
     }

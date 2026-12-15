@@ -1,14 +1,15 @@
 // loop-shots.mjs — 演示页第 8 屏(工作流闭环) + 第 2 屏(唤起)回归自测
-// 跑法: node probes/loop-shots.mjs   (截图落到 /tmp/loop-*.png)
+// 跑法: node scripts/site/loop-shots.mjs   (截图落到 /tmp/loop-*.png)
 // 检查点:
 //   1. 唤起屏落位无鬼影(进屏瞬间弹窗在屏外且透明, 不会反向飞出)
 //   2. 闭环屏四档视口: 缩放比/不溢出/不超屏/四段步骤依次点亮/归档→恢复往返
 //   3. R 重播与「离开再回来」不残留仓库抽屉、右键菜单、空态
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { REPO, EXE, loadPlaywright } from '../../probes/_lib/harness.mjs';
 
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const URL = 'file:///Users/qianyuchen/tab-group-search/site/demo.html';
+const { chromium } = await loadPlaywright();
+const URL = pathToFileURL(path.join(REPO, 'site/demo.html')).href;
 const VPS = [
   { width: 1440, height: 900 },
   { width: 1280, height: 720 },

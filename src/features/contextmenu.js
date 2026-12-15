@@ -20,8 +20,10 @@
 // 菜单可以直接继续打字; 只响应 Esc, 菜单内的方向键选择与快捷键一律不做。
 
 import { state } from '../core/store.js';
+import { normalizeSplitDomain, ruleHostOfUrl, siteGroupInfoOfUrl } from '../../rules-match.js';
 import { loadCloseScope, loadScopeByKey, computeTargets, rowMemberIds, runCloseBatch } from './close-batch.js';
-import { archiveGroupAction, toggleSiteSplitDomainAction } from './settings.js';
+import { archiveGroupAction } from './archive.js';
+import { toggleSiteSplitDomainAction } from './settings.js';
 import { openNewGroupCard, openEditGroupCard, dissolveGroupAction, removeFromGroupAction, mergeDupGroupsAction } from './group-edit.js';
 
 // 菜单自己不碰数据: 靶子算完直接交给 close-batch 的 runCloseBatch(它负责撤销条与刷新)。

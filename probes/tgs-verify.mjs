@@ -1,37 +1,12 @@
 // tgs-verify.mjs (2026-10-25 重建) — 核心不变量:
 // row-settle 0.5s / 揭纱 ink-in / ⬇️不重启 / 帮助卡键帽 / 主题不透明底 / wave-icon
-Object.defineProperty(process.versions, 'node', { value: '20.0.0', configurable: true });
-const { chromium } = await import('/Users/qianyuchen/.npm/_npx/9833c18b2d85bc59/node_modules/playwright/index.mjs');
-const EXE = process.env.HOME + '/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const REPO = '/Users/qianyuchen/tab-group-search';
-const ctx = await chromium.launchPersistentContext(`/tmp/tgs-ver-${Date.now()}`, {
-  executablePath: EXE, viewport: null,
-  args: [`--disable-extensions-except=${REPO}`, `--load-extension=${REPO}`, '--no-first-run'] });
-const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 20000 });
-const id = new URL(sw.url()).host;
+import { launchExtension } from './_lib/harness.mjs';
+
+const { ctx, id, cleanup } = await launchExtension({ prefix: 'tgs-ver' });
 let pass = 0, fail = 0;
 const chk = (n, ok) => { ok ? pass++ : fail++; console.log(`  ${ok ? '✓' : '✗'} ${n}`); };
 
-const FAKES = () => {
-  const now = 1730000000000;
-  const mk = (id, url, title, gid, la, active) => ({
-    id, url, title, groupId: gid, windowId: 1, active: !!active,
-    lastAccessed: la, status: 'complete', audible: false, discarded: false, index: 0 });
-  const fakeTabs = [
-    mk(101, 'https://a.example/1', '素材页一', 11, now - 60000),
-    mk(102, 'https://a.example/2', '素材页二', 11, now - 30000, true),
-    mk(103, 'https://a.example/3', '素材页三', 11, now - 90000),
-    mk(201, 'https://b.example/1', '其他页一', 22, now - 3600000),
-    mk(202, 'https://b.example/2', '其他页二', 22, now - 3700000)];
-  const fakeGroups = [
-    { id: 11, title: '素材', color: 'blue', windowId: 1 },
-    { id: 22, title: '其他', color: 'green', windowId: 1 }];
-  chrome.tabs.query = async () => fakeTabs;
-  chrome.tabGroups.query = async () => fakeGroups;
-  chrome.windows.getCurrent = async () => ({ id: 1 });
-  chrome.runtime.sendMessage = async () => null;
-};
-
+try {
 async function openPopup(theme) {
   const p = await ctx.newPage();
   await p.addInitScript((th) => {
@@ -146,5 +121,7 @@ const FAKES = () => {
 }
 
 console.log(`\n  ${pass} passed, ${fail} failed`);
-await ctx.close();
+} finally {
+  await cleanup();
+}
 process.exit(fail ? 1 : 0);

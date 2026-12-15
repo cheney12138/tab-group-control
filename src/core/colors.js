@@ -93,10 +93,11 @@ export function buildSkyBleedSvg(hex) {
 //   inkBlot          计数角标使用晕染墨团(可选视觉资产; render 域)
 //   blotSvg          归档卡片左侧点的晕染图构造器(主题自备, 可选): 入参分组色, 返回 data-URI
 //   tabSliderExtra   顶部 Tab 滑块左右挑出量 px(可选视觉资产)
+//   fixedAccent      锁定突出色名(可选; 缺省/null 表示允许用户在设置里自选突出色)
 export const THEME_ASSETS = {
   linear: { groupColors: LINEAR_GROUP_COLORS },
-  ink: { groupColors: INK_GROUP_COLORS, inkBlot: true, blotSvg: buildInkBleedSvg, tabSliderExtra: 6 },
-  sky: { groupColors: SKY_GROUP_COLORS, blotSvg: buildSkyBleedSvg },
+  ink: { groupColors: INK_GROUP_COLORS, inkBlot: true, blotSvg: buildInkBleedSvg, tabSliderExtra: 6, fixedAccent: 'rose' },
+  sky: { groupColors: SKY_GROUP_COLORS, blotSvg: buildSkyBleedSvg, fixedAccent: 'blue' },
 };
 export function themeAssets() {
   const t = document.documentElement.dataset.theme;
